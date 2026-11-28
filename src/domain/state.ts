@@ -6,7 +6,7 @@
   import { enqueue, triggerSync } from "@/db/sync";
   import { db, client } from "@/db/client";
   import { eq } from "drizzle-orm";
-  import { backupToLocalStorage, loadFromLocalStorage, onOnlineStatusChange, saveUserCollections, loadUserCollections, savePinnedKnowledge, loadPinnedKnowledge } from "@/db/offlineStorage";
+  import { backupToLocalStorage, loadFromLocalStorage, onOnlineStatusChange, saveUserCollections, loadUserCollections, savePinnedKnowledge, loadPinnedKnowledge, isOnline } from "@/db/offlineStorage";
 
   import {
     tasks as tasksTable,
@@ -1934,21 +1934,29 @@ loadGoals: (goals) =>
 
       console.log(`[Init] Online/offline listener enabled (currently ${navigator.onLine ? 'online' : 'offline'})`);
 
-      // 0c: Focus refresh — when the window regains focus, re-pull from Turso for
-      // tables that MCP writes to directly (savedArtifacts, productKnowledge, knowledgeCommands).
-      // Throttled to once per 30 seconds so rapid focus events don't hammer the DB.
-      let lastFocusRefresh = 0;
-      window.addEventListener('focus', async () => {
+      // 0c: Background refresh — re-pull tasks + MCP-written tables from Turso every 30s
+      // and again whenever the window regains focus. This keeps the desktop in sync with
+      // tasks added from the mobile PWA or other external sources without needing Cmd+R.
+      let lastRefresh = 0;
+
+      async function backgroundRefresh() {
         const now = Date.now();
-        if (now - lastFocusRefresh < 30_000) return;
-        lastFocusRefresh = now;
+        if (now - lastRefresh < 30_000) return;
+        lastRefresh = now;
+        if (!isOnline()) return;
         try {
-          const [artifacts, knowledge, commands] = await Promise.all([
+          const [taskRows, artifacts, knowledge, commands] = await Promise.all([
+            db.select().from(tasksTable),
             db.select().from(savedArtifactsTable),
             db.select().from(productKnowledgeTable),
             db.select().from(knowledgeCommandsTable),
           ]);
           useAppStore.setState((state) => {
+            state.tasks = taskRows.map((r: any) => ({
+              ...r,
+              urls: r.urls ? JSON.parse(r.urls) : [],
+              attachments: r.attachments ? JSON.parse(r.attachments) : [],
+            })) as Task[];
             state.savedArtifacts = artifacts.map((r: any) => ({
               id: r.id,
               url: r.url ?? undefined,
@@ -1990,11 +1998,14 @@ loadGoals: (goals) =>
             }));
           });
           backupToLocalStorage(useAppStore.getState());
-          console.log('[Focus] Refreshed artifacts, knowledge, commands from Turso');
+          console.log('[Refresh] Tasks + artifacts + knowledge synced from Turso');
         } catch (err) {
-          console.warn('[Focus] Refresh failed (offline?):', err);
+          console.warn('[Refresh] Background refresh failed (offline?):', err);
         }
-      });
+      }
+
+      window.addEventListener('focus', backgroundRefresh);
+      setInterval(backgroundRefresh, 30_000);
     }
   }
 
