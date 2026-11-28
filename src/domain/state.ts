@@ -1807,12 +1807,27 @@ loadGoals: (goals) =>
         }
       }
 
+      // Data-loss guard for tasks (0d): reconcile by id — restore any task
+      // present in localStorage but absent from Turso (e.g. created while offline
+      // before the sync queue had a chance to flush on this restart).
+      const tursoTaskIds = new Set(taskRows.map((r: any) => r.id));
+      const cachedTasks: Task[] = offlineData?.tasks ?? [];
+      const missingTasks = cachedTasks.filter((t) => !tursoTaskIds.has(t.id));
+      let finalTasks: Task[] = taskRows.map((r: any) => ({
+        ...r,
+        urls: r.urls ? JSON.parse(r.urls) : [],
+        attachments: r.attachments ? JSON.parse(r.attachments) : [],
+      })) as Task[];
+      if (missingTasks.length > 0) {
+        console.warn(`[Init] ⚠️ ${missingTasks.length} task(s) in localStorage missing from Turso — re-enqueuing inserts`);
+        finalTasks = [...finalTasks, ...missingTasks];
+        for (const task of missingTasks) {
+          enqueue({ type: 'insert', table: 'tasks', data: serializeTaskForTurso(task) });
+        }
+      }
+
       useAppStore.setState((s) => {
-        s.tasks = taskRows.map((r: any) => ({
-          ...r,
-          urls: r.urls ? JSON.parse(r.urls) : [],
-          attachments: r.attachments ? JSON.parse(r.attachments) : [],
-        })) as Task[];
+        s.tasks = finalTasks;
         s.goals = (goalRows as Goal[]).sort(
           (a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0)
         );
