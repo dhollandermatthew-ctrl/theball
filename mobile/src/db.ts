@@ -16,8 +16,8 @@ export interface NewTask {
 
 export async function insertTask(task: NewTask): Promise<void> {
   await db.execute({
-    sql: `INSERT INTO tasks (id, title, status, priority, category, date, taskType, content, createdAt)
-          VALUES (?, ?, 'todo', ?, ?, ?, 'calendar', ?, ?)`,
+    sql: `INSERT INTO tasks (id, title, status, priority, category, date, taskType, content, createdAt, urls, attachments)
+          VALUES (?, ?, 'todo', ?, ?, ?, 'calendar', ?, ?, '[]', '[]')`,
     args: [
       task.id,
       task.title,

@@ -2,6 +2,20 @@ import { useState, useRef, useEffect } from 'react';
 import { parseTask, type ParsedTask } from './ai';
 import { insertTask, getRecentTasks, type NewTask } from './db';
 
+async function transcribeAudio(blob: Blob): Promise<string> {
+  const formData = new FormData();
+  formData.append('file', blob, 'recording.webm');
+  formData.append('model', 'whisper-large-v3');
+  formData.append('response_format', 'text');
+  const res = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
+    method: 'POST',
+    headers: { 'Authorization': `Bearer ${import.meta.env.VITE_GROQ_API_KEY}` },
+    body: formData,
+  });
+  if (!res.ok) throw new Error(`Whisper ${res.status}`);
+  return (await res.text()).trim();
+}
+
 function generateId() {
   return crypto.randomUUID();
 }
@@ -135,7 +149,10 @@ export function App() {
   const [error, setError] = useState('');
   const [recent, setRecent] = useState<NewTask[]>([]);
   const [mode, setMode] = useState<'ai' | 'manual'>('ai');
+  const [recording, setRecording] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
 
   // Manual fields (also used as editable after AI parse)
   const [title, setTitle] = useState('');
@@ -170,6 +187,49 @@ export function App() {
     } finally {
       setLoading(false);
     }
+  }
+
+  async function startRecording() {
+    setError('');
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mr = new MediaRecorder(stream, { mimeType: 'audio/webm' });
+      chunksRef.current = [];
+      mr.ondataavailable = (e) => { if (e.data.size > 0) chunksRef.current.push(e.data); };
+      mr.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop());
+        const blob = new Blob(chunksRef.current, { type: 'audio/webm' });
+        setLoading(true);
+        try {
+          const text = await transcribeAudio(blob);
+          setInput(text);
+          if (text) {
+            const result = await parseTask(text);
+            setParsed(result);
+            setTitle(result.title);
+            setContent(result.description || '');
+            setDate(result.date || todayKey());
+            setPriority(result.priority);
+            setCategory(result.category);
+          }
+        } catch (e: unknown) {
+          setError('Transcription failed — type your task instead');
+        } finally {
+          setLoading(false);
+        }
+      };
+      mr.start();
+      mediaRecorderRef.current = mr;
+      setRecording(true);
+    } catch {
+      setError('Microphone access denied');
+    }
+  }
+
+  function stopRecording() {
+    mediaRecorderRef.current?.stop();
+    mediaRecorderRef.current = null;
+    setRecording(false);
   }
 
   async function handleAdd() {
@@ -257,13 +317,32 @@ export function App() {
                 rows={3}
                 autoFocus
               />
-              <button
-                style={{ ...S.aiBtn, opacity: loading || !input.trim() ? 0.5 : 1 }}
-                onClick={handleParse}
-                disabled={loading || !input.trim()}
-              >
-                {loading ? '⏳ Parsing…' : '✨ Parse with AI'}
-              </button>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button
+                  onClick={recording ? stopRecording : startRecording}
+                  disabled={loading}
+                  style={{
+                    flexShrink: 0,
+                    width: 48, height: 48, borderRadius: 14, border: 'none', cursor: 'pointer',
+                    background: recording ? '#ef4444' : '#f1f5f9',
+                    color: recording ? '#fff' : '#475569',
+                    fontSize: 22,
+                    display: 'flex', alignItems: 'center', justifyContent: 'center',
+                    transition: 'all 0.15s',
+                    boxShadow: recording ? '0 0 0 4px rgba(239,68,68,0.2)' : 'none',
+                  }}
+                  title={recording ? 'Stop recording' : 'Record voice'}
+                >
+                  {recording ? '⏹' : '🎙️'}
+                </button>
+                <button
+                  style={{ ...S.aiBtn, opacity: loading || !input.trim() ? 0.5 : 1 }}
+                  onClick={handleParse}
+                  disabled={loading || !input.trim()}
+                >
+                  {loading ? '⏳ Parsing…' : '✨ Parse with AI'}
+                </button>
+              </div>
             </>
           )}
 
