@@ -22,6 +22,8 @@ jobs:
 
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
 
       - name: Rust cache
         uses: swatinem/rust-cache@v2
@@ -57,3 +59,4 @@ jobs:
           prerelease: false
           # Generates latest.json update manifest automatically
           updaterJsonKeepUniversal: true
+          args: --target universal-apple-darwin
