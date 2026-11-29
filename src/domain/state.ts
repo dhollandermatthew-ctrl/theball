@@ -1054,6 +1054,9 @@ loadGoals: (goals) =>
               fileSize: item.fileSize || null,
               tags: item.tags ? JSON.stringify(item.tags) : null,
               collection: item.collection || null,
+              status: item.status ?? 'active',
+              lastVerified: item.lastVerified ?? null,
+              version: item.version ?? 1,
               createdAt: item.createdAt,
               updatedAt: item.updatedAt,
             },
@@ -1067,6 +1070,7 @@ loadGoals: (goals) =>
 
           Object.assign(item, updates);
           item.updatedAt = new Date().toISOString();
+          item.version = (item.version ?? 1) + 1;
 
           enqueue({
             type: "update",
@@ -1075,6 +1079,7 @@ loadGoals: (goals) =>
             data: {
               ...updates,
               tags: updates.tags ? JSON.stringify(updates.tags) : undefined,
+              version: item.version,
               updatedAt: item.updatedAt,
             },
           });
@@ -1116,6 +1121,9 @@ loadGoals: (goals) =>
               prompt: cmd.prompt,
               linkedDocumentIds: JSON.stringify(cmd.linkedDocumentIds),
               commandType: cmd.commandType ?? null,
+              status: cmd.status ?? 'active',
+              lastVerified: cmd.lastVerified ?? null,
+              version: cmd.version ?? 1,
               createdAt: cmd.createdAt,
               updatedAt: cmd.updatedAt,
             },
@@ -1128,6 +1136,7 @@ loadGoals: (goals) =>
           if (!cmd) return;
           Object.assign(cmd, updates);
           cmd.updatedAt = new Date().toISOString();
+          cmd.version = (cmd.version ?? 1) + 1;
           backupToLocalStorage({ knowledgeCommands: state.knowledgeCommands });
           enqueue({
             type: "update",
@@ -1137,6 +1146,7 @@ loadGoals: (goals) =>
               ...updates,
               linkedDocumentIds: updates.linkedDocumentIds ? JSON.stringify(updates.linkedDocumentIds) : undefined,
               commandType: updates.commandType !== undefined ? updates.commandType : undefined,
+              version: cmd.version,
               updatedAt: cmd.updatedAt,
             },
           });
@@ -1257,6 +1267,9 @@ loadGoals: (goals) =>
               textContent: artifact.textContent ?? null,
               fileName: artifact.fileName ?? null,
               meta: artifact.meta ? JSON.stringify(artifact.meta) : null,
+              status: artifact.status ?? 'active',
+              lastVerified: artifact.lastVerified ?? null,
+              version: artifact.version ?? 1,
               updatedAt: artifact.updatedAt ?? null,
               createdAt: artifact.createdAt,
             },
@@ -1268,6 +1281,7 @@ loadGoals: (goals) =>
           const artifact = state.savedArtifacts.find((a) => a.id === id);
           if (!artifact) return;
           Object.assign(artifact, updates);
+          artifact.version = (artifact.version ?? 1) + 1;
           enqueue({
             type: "update",
             table: "savedArtifacts",
@@ -1276,6 +1290,7 @@ loadGoals: (goals) =>
               ...updates,
               tags: updates.tags !== undefined ? JSON.stringify(updates.tags) : undefined,
               meta: updates.meta !== undefined ? (updates.meta ? JSON.stringify(updates.meta) : null) : undefined,
+              version: artifact.version,
             },
           });
         }),
@@ -1699,6 +1714,9 @@ loadGoals: (goals) =>
         fileSize: r.fileSize || undefined,
         tags: r.tags ? JSON.parse(r.tags) : undefined,
         collection: r.collection || undefined,
+        status: (r.status as ProductKnowledgeItem['status']) ?? 'active',
+        lastVerified: r.lastVerified || undefined,
+        version: r.version ?? 1,
         createdAt: r.createdAt,
         updatedAt: r.updatedAt,
       }));
@@ -1711,6 +1729,9 @@ loadGoals: (goals) =>
         prompt: r.prompt,
         linkedDocumentIds: r.linkedDocumentIds ? JSON.parse(r.linkedDocumentIds) : [],
         commandType: r.commandType ?? undefined,
+        status: (r.status as KnowledgeCommand['status']) ?? 'active',
+        lastVerified: r.lastVerified || undefined,
+        version: r.version ?? 1,
         createdAt: r.createdAt,
         updatedAt: r.updatedAt,
       }));
@@ -1738,6 +1759,9 @@ loadGoals: (goals) =>
         textContent: r.text_content || r.textContent || undefined,
         fileName: r.file_name || r.fileName || undefined,
         meta: r.meta ? JSON.parse(r.meta) : undefined,
+        status: (r.status as SavedArtifact['status']) ?? 'active',
+        lastVerified: r.lastVerified || undefined,
+        version: r.version ?? 1,
         createdAt: r.createdAt,
         updatedAt: r.updatedAt || undefined,
       }));

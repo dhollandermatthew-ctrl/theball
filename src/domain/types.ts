@@ -227,6 +227,11 @@
 
     tags?: string[]; // Array of tag strings
 
+    // Lifecycle
+    status?: 'active' | 'stale' | 'archived';
+    lastVerified?: string; // ISO date
+    version?: number;
+
     createdAt: string;
     updatedAt: string;
   }
@@ -244,6 +249,12 @@
     prompt: string;
     linkedDocumentIds: string[]; // product_knowledge ids
     commandType?: KnowledgeCommandType; // 'slash' | 'learning' | 'example'
+
+    // Lifecycle
+    status?: 'active' | 'stale' | 'archived';
+    lastVerified?: string; // ISO date
+    version?: number;
+
     createdAt: string;
     updatedAt: string;
   }
@@ -294,6 +305,12 @@
     textContent?: string; // Stripped plain text for search/RAG
     fileName?: string; // Original filename
     meta?: ArtifactMeta; // Structured metadata written by /understand
+
+    // Lifecycle
+    status?: 'active' | 'stale' | 'archived';
+    lastVerified?: string; // ISO date
+    version?: number;
+
     createdAt: string;
     updatedAt?: string; // Set when file is replaced
   }

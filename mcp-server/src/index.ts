@@ -223,13 +223,15 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
     {
       name: 'update_knowledge_item',
       description:
-        "Update the content of a knowledge document. Writes to editableContent — the user-edited Markdown field. Use after get_knowledge_item to push improved content back.",
+        "Update the content or lifecycle fields of a knowledge document. Writes to editableContent — the user-edited Markdown field. Use after get_knowledge_item to push improved content back. Pass status='stale' or status='archived' to flag a document, or mark_verified=true to stamp lastVerified with today's date.",
       inputSchema: {
         type: 'object',
-        required: ['id', 'content'],
+        required: ['id'],
         properties: {
           id: { type: 'string', description: 'Document ID from get_knowledge_item' },
-          content: { type: 'string', description: 'New Markdown content to save' },
+          content: { type: 'string', description: 'New Markdown content to save (optional)' },
+          status: { type: 'string', enum: ['active', 'stale', 'archived'], description: 'Lifecycle status' },
+          mark_verified: { type: 'boolean', description: 'If true, stamps lastVerified with today\'s date, confirming this document is still accurate' },
         },
       },
     },
@@ -269,7 +271,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
     {
       name: 'update_command',
       description:
-        "Update an existing Playbook command's prompt or description.",
+        "Update an existing Playbook command's prompt, description, or lifecycle status. Pass mark_verified=true to confirm the command still reflects current process.",
       inputSchema: {
         type: 'object',
         required: ['id'],
@@ -283,6 +285,8 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
             items: { type: 'string' },
             description: 'New list of linked document IDs (optional, replaces existing)',
           },
+          status: { type: 'string', enum: ['active', 'stale', 'archived'], description: 'Lifecycle status' },
+          mark_verified: { type: 'boolean', description: 'If true, stamps lastVerified with today\'s date, confirming this command is still accurate' },
         },
       },
     },
@@ -391,7 +395,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
     {
       name: 'update_artifact',
       description:
-        "Update fields on an existing saved artifact. Only the fields you provide are changed. Use this to update description, tags, meta, or replace htmlContent/textContent.",
+        "Update fields on an existing saved artifact. Only the fields you provide are changed. Use this to update description, tags, meta, lifecycle status, or replace htmlContent/textContent. Pass mark_verified=true to confirm an artifact is still current.",
       inputSchema: {
         type: 'object',
         required: ['id'],
@@ -404,6 +408,8 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
           textContent: { type: 'string' },
           fileName: { type: 'string' },
           tags: { type: 'array', items: { type: 'string' } },
+          status: { type: 'string', enum: ['active', 'stale', 'archived'], description: 'Lifecycle status' },
+          mark_verified: { type: 'boolean', description: 'If true, stamps lastVerified with today\'s date' },
           meta: {
             type: 'object',
             properties: {
@@ -702,9 +708,15 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       // ── update_knowledge_item ─────────────────
       case 'update_knowledge_item': {
         const now = new Date().toISOString();
+        const fields: string[] = ['updatedAt=?', 'version=COALESCE(version,1)+1'];
+        const params: any[] = [now];
+        if (args?.content !== undefined) { fields.unshift('editableContent=?'); params.unshift(args.content); }
+        if (args?.status !== undefined) { fields.push('status=?'); params.push(args.status); }
+        if (args?.mark_verified) { fields.push('lastVerified=?'); params.push(today()); }
+        params.push(args?.id as string);
         await db.execute({
-          sql: `UPDATE product_knowledge SET editableContent = ?, updatedAt = ? WHERE id = ?`,
-          args: [args?.content as string, now, args?.id as string],
+          sql: `UPDATE product_knowledge SET ${fields.join(', ')} WHERE id=?`,
+          args: params,
         });
         return text(`Updated document ${args?.id} at ${now}.`);
       }
@@ -714,8 +726,8 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         const id = `pk_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
         const now = new Date().toISOString();
         await db.execute({
-          sql: `INSERT INTO product_knowledge (id, title, content, editableContent, type, tags, createdAt, updatedAt)
-                VALUES (?, ?, ?, ?, 'note', '[]', ?, ?)`,
+          sql: `INSERT INTO product_knowledge (id, title, content, editableContent, type, tags, status, version, createdAt, updatedAt)
+                VALUES (?, ?, ?, ?, 'note', '[]', 'active', 1, ?, ?)`,
           args: [id, args?.title as string, args?.content as string, args?.content as string, now, now],
         });
         return text(JSON.stringify({ id, title: args?.title, created: now }, null, 2));
@@ -727,8 +739,8 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         const now = new Date().toISOString();
         const linkedIds = Array.isArray(args?.linked_document_ids) ? args.linked_document_ids : [];
         await db.execute({
-          sql: `INSERT INTO knowledge_commands (id, name, description, prompt, linkedDocumentIds, createdAt, updatedAt)
-                VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          sql: `INSERT INTO knowledge_commands (id, name, description, prompt, linkedDocumentIds, status, version, createdAt, updatedAt)
+                VALUES (?, ?, ?, ?, ?, 'active', 1, ?, ?)`,
           args: [
             id,
             args?.name as string,
@@ -754,16 +766,23 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         const linkedIds = Array.isArray(args?.linked_document_ids)
           ? args.linked_document_ids
           : tryParse(cur.linkedDocumentIds as string);
+        const fields: string[] = [
+          'name=?', 'description=?', 'prompt=?', 'linkedDocumentIds=?',
+          'updatedAt=?', 'version=COALESCE(version,1)+1',
+        ];
+        const params: any[] = [
+          (args?.name as string) || (cur.name as string),
+          (args?.description as string) !== undefined ? (args?.description as string) : (cur.description as string),
+          (args?.prompt as string) || (cur.prompt as string),
+          JSON.stringify(Array.isArray(linkedIds) ? linkedIds : []),
+          now,
+        ];
+        if (args?.status !== undefined) { fields.push('status=?'); params.push(args.status); }
+        if (args?.mark_verified) { fields.push('lastVerified=?'); params.push(today()); }
+        params.push(args?.id as string);
         await db.execute({
-          sql: `UPDATE knowledge_commands SET name = ?, description = ?, prompt = ?, linkedDocumentIds = ?, updatedAt = ? WHERE id = ?`,
-          args: [
-            (args?.name as string) || (cur.name as string),
-            (args?.description as string) !== undefined ? (args?.description as string) : (cur.description as string),
-            (args?.prompt as string) || (cur.prompt as string),
-            JSON.stringify(Array.isArray(linkedIds) ? linkedIds : []),
-            now,
-            args?.id as string,
-          ],
+          sql: `UPDATE knowledge_commands SET ${fields.join(', ')} WHERE id=?`,
+          args: params,
         });
         return text(`Updated command ${args?.id} at ${now}.`);
       }
@@ -771,7 +790,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       // ── get_commands ──────────────────────────
       case 'get_commands': {
         const params: (string | number)[] = [];
-        let sql = `SELECT id, name, description, prompt, linkedDocumentIds, createdAt FROM knowledge_commands`;
+        let sql = `SELECT id, name, description, prompt, linkedDocumentIds, status, lastVerified, version, createdAt FROM knowledge_commands`;
         if (args?.search) {
           sql += ` WHERE name LIKE ? OR description LIKE ?`;
           params.push(`%${args.search}%`, `%${args.search}%`);
@@ -790,6 +809,9 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
             description: row.description,
             variables: vars,
             linkedDocumentCount: linkedDocumentIds.length,
+            status: row.status ?? 'active',
+            lastVerified: row.lastVerified ?? null,
+            version: row.version ?? 1,
             createdAt: row.createdAt,
           };
         });
@@ -967,10 +989,12 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         if (updates.fileName !== undefined) { fields.push('file_name=?'); params.push(updates.fileName); }
         if (updates.tags !== undefined) { fields.push('tags=?'); params.push(JSON.stringify(updates.tags)); }
         if (updates.meta !== undefined) { fields.push('meta=?'); params.push(updates.meta ? JSON.stringify(updates.meta) : null); }
+        if (updates.status !== undefined) { fields.push('status=?'); params.push(updates.status); }
+        if (updates.mark_verified) { fields.push('lastVerified=?'); params.push(today()); }
 
         if (!fields.length) return text('Nothing to update');
 
-        fields.push('updatedAt=?');
+        fields.push('updatedAt=?', 'version=COALESCE(version,1)+1');
         params.push(new Date().toISOString());
         params.push(id);
 

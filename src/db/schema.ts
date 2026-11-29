@@ -170,22 +170,27 @@ export const productKnowledge = sqliteTable("product_knowledge", {
   id: text("id").primaryKey(),
   title: text("title").notNull(),
   type: text("type").notNull(), // "note" | "document"
-  
+
   // Content & Search
   content: text("content"), // Extracted text for search
   editableContent: text("editableContent"), // User-edited Markdown (preferred over content)
-  
+
   // File Storage (for documents only)
   filePath: text("filePath"), // Absolute path on disk: ~/Documents/The Ball/Knowledge/
   fileData: text("fileData"), // Legacy: base64 bytes (kept for migration, no longer written)
   fileName: text("fileName"), // Original filename
   fileType: text("fileType"), // MIME type
   fileSize: integer("fileSize"), // Bytes
-  
+
   // Organization
   tags: text("tags"), // JSON array of tag strings
   collection: text("collection"), // product | personal-growth | ai-tools | work-docs
-  
+
+  // Lifecycle
+  status: text("status").default("active"),       // active | stale | archived
+  lastVerified: text("lastVerified"),              // ISO date — when you last confirmed this is accurate
+  version: integer("version").default(1),         // increments on every edit
+
   // Metadata
   createdAt: text("createdAt").notNull(),
   updatedAt: text("updatedAt").notNull(),
@@ -201,6 +206,12 @@ export const knowledgeCommands = sqliteTable("knowledge_commands", {
   prompt: text("prompt").notNull(),
   linkedDocumentIds: text("linkedDocumentIds").notNull().default("[]"), // JSON array of product_knowledge ids
   commandType: text("commandType"), // 'slash' | 'learning' | 'example'
+
+  // Lifecycle
+  status: text("status").default("active"),       // active | stale | archived
+  lastVerified: text("lastVerified"),              // ISO date — when you last confirmed this is still accurate
+  version: integer("version").default(1),         // increments on every edit
+
   createdAt: text("createdAt").notNull(),
   updatedAt: text("updatedAt").notNull(),
 });
@@ -267,6 +278,12 @@ export const savedArtifacts = sqliteTable("saved_artifacts", {
   textContent: text("text_content"), // Stripped plain text for search/RAG
   fileName: text("file_name"), // Original filename
   meta: text("meta"), // JSON: { type, topic, anchorDecision, position, score, sourceProject, sourceCommand }
+
+  // Lifecycle
+  status: text("status").default("active"),       // active | stale | archived
+  lastVerified: text("lastVerified"),              // ISO date — when you last confirmed this is still relevant
+  version: integer("version").default(1),         // increments on every edit
+
   createdAt: text("createdAt").notNull(),
   updatedAt: text("updatedAt"), // Set when file is replaced
 });
