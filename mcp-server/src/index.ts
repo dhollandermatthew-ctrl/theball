@@ -790,7 +790,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       // ── get_commands ──────────────────────────
       case 'get_commands': {
         const params: (string | number)[] = [];
-        let sql = `SELECT id, name, description, prompt, linkedDocumentIds, status, lastVerified, version, createdAt FROM knowledge_commands`;
+        let sql = `SELECT id, name, description, prompt, linkedDocumentIds, status, lastVerified, version, runCount, lastUsedAt, createdAt FROM knowledge_commands`;
         if (args?.search) {
           sql += ` WHERE name LIKE ? OR description LIKE ?`;
           params.push(`%${args.search}%`, `%${args.search}%`);
@@ -812,6 +812,8 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
             status: row.status ?? 'active',
             lastVerified: row.lastVerified ?? null,
             version: row.version ?? 1,
+            runCount: row.runCount ?? 0,
+            lastUsedAt: row.lastUsedAt ?? null,
             createdAt: row.createdAt,
           };
         });
@@ -837,6 +839,12 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         }
 
         if (!row) return text('Command not found. Use get_commands to list available commands.');
+
+        // Increment run counter
+        await db.execute({
+          sql: `UPDATE knowledge_commands SET runCount = COALESCE(runCount, 0) + 1, lastUsedAt = ? WHERE id = ?`,
+          args: [new Date().toISOString(), row.id as string],
+        });
 
         const parsedIds = tryParse(row.linkedDocumentIds as string);
         const linkedDocumentIds: string[] = Array.isArray(parsedIds) ? parsedIds : [];

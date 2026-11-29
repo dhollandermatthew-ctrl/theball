@@ -255,6 +255,10 @@
     lastVerified?: string; // ISO date
     version?: number;
 
+    // Usage tracking
+    runCount?: number;
+    lastUsedAt?: string; // ISO datetime
+
     createdAt: string;
     updatedAt: string;
   }

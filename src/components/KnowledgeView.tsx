@@ -1947,8 +1947,7 @@ function CommandsPanel({
                         ) : cmd.description ? (
                           <p className="text-[10.5px] text-slate-500 mt-0.5 line-clamp-2 leading-snug">{cmd.description}</p>
                         ) : null}
-                        {(vars.length > 0 || linkedDocs.length > 0) && (
-                          <div className="flex gap-1 mt-1.5 flex-wrap">
+                        <div className="flex gap-1 mt-1.5 flex-wrap">
                             {vars.slice(0, 2).map((v) => (
                               <span key={v} className="flex items-center gap-0.5 px-1.5 py-0.5 bg-amber-50 border border-amber-200 text-amber-700 rounded-full text-[9px] font-medium">
                                 <Zap size={7} />{humanizeVarName(v)}
@@ -1959,8 +1958,12 @@ function CommandsPanel({
                                 <Link2 size={7} />{linkedDocs.length} doc{linkedDocs.length > 1 ? 's' : ''}
                               </span>
                             )}
+                            {(cmd.runCount ?? 0) > 0 && (
+                              <span className="flex items-center gap-0.5 px-1.5 py-0.5 bg-slate-100 border border-slate-200 text-slate-500 rounded-full text-[9px] font-medium tabular-nums">
+                                {cmd.runCount}×
+                              </span>
+                            )}
                           </div>
-                        )}
                       </div>
                     </div>
                   </div>
@@ -2075,9 +2078,19 @@ function CommandsPanel({
 
               {/* Footer */}
               <div className="border-t border-slate-100 px-6 py-3 flex items-center justify-between gap-3 shrink-0">
-                <p className="text-[11px] text-slate-400">
-                  <span className="font-mono text-slate-500">/{selectedCmd.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}</span>
-                </p>
+                <div className="flex items-center gap-3">
+                  <p className="text-[11px] text-slate-400">
+                    <span className="font-mono text-slate-500">/{selectedCmd.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}</span>
+                  </p>
+                  {(selectedCmd.runCount ?? 0) > 0 && (
+                    <span className="text-[11px] text-slate-400 tabular-nums">
+                      {selectedCmd.runCount}× used
+                      {selectedCmd.lastUsedAt && (
+                        <> · last {new Date(selectedCmd.lastUsedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</>
+                      )}
+                    </span>
+                  )}
+                </div>
                 <div className="flex items-center gap-2">
                   <button onClick={(e) => { e.stopPropagation(); onDuplicate(selectedCmd); }} title="Duplicate" className="p-1.5 hover:bg-slate-100 rounded-lg text-slate-400 hover:text-slate-600 transition-colors">
                     <Copy size={13} />

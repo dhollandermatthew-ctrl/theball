@@ -212,6 +212,10 @@ export const knowledgeCommands = sqliteTable("knowledge_commands", {
   lastVerified: text("lastVerified"),              // ISO date — when you last confirmed this is still accurate
   version: integer("version").default(1),         // increments on every edit
 
+  // Usage tracking
+  runCount: integer("runCount").default(0),       // increments on every get_command_with_context call
+  lastUsedAt: text("lastUsedAt"),                 // ISO datetime of most recent run
+
   createdAt: text("createdAt").notNull(),
   updatedAt: text("updatedAt").notNull(),
 });

@@ -1732,6 +1732,8 @@ loadGoals: (goals) =>
         status: (r.status as KnowledgeCommand['status']) ?? 'active',
         lastVerified: r.lastVerified || undefined,
         version: r.version ?? 1,
+        runCount: r.runCount ?? 0,
+        lastUsedAt: r.lastUsedAt || undefined,
         createdAt: r.createdAt,
         updatedAt: r.updatedAt,
       }));
@@ -2017,6 +2019,11 @@ loadGoals: (goals) =>
               prompt: r.prompt,
               linkedDocumentIds: r.linkedDocumentIds ? JSON.parse(r.linkedDocumentIds) : [],
               commandType: r.commandType ?? undefined,
+              status: (r.status as KnowledgeCommand['status']) ?? 'active',
+              lastVerified: r.lastVerified || undefined,
+              version: r.version ?? 1,
+              runCount: r.runCount ?? 0,
+              lastUsedAt: r.lastUsedAt || undefined,
               createdAt: r.createdAt,
               updatedAt: r.updatedAt,
             }));
@@ -2163,7 +2170,13 @@ export async function refreshFromTurso(): Promise<void> {
       s.knowledgeCommands = commandRows.map((r: any) => ({
         id: r.id, name: r.name, description: r.description || '',
         prompt: r.prompt, linkedDocumentIds: r.linkedDocumentIds ? JSON.parse(r.linkedDocumentIds) : [],
-        commandType: r.commandType ?? undefined, createdAt: r.createdAt, updatedAt: r.updatedAt,
+        commandType: r.commandType ?? undefined,
+        status: (r.status as KnowledgeCommand['status']) ?? 'active',
+        lastVerified: r.lastVerified || undefined,
+        version: r.version ?? 1,
+        runCount: r.runCount ?? 0,
+        lastUsedAt: r.lastUsedAt || undefined,
+        createdAt: r.createdAt, updatedAt: r.updatedAt,
       }));
       s.transcripts = transcriptRows.map((r: any) => ({
         id: r.id, title: r.title, date: r.date, rawTranscript: r.rawTranscript || '',
