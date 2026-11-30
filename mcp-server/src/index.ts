@@ -363,7 +363,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
           description: { type: 'string', description: 'Long-form. Used for search and RAG, not shown on the card.' },
           url: { type: 'string', description: 'claude.ai artifact URL — used as the upsert key' },
           fileName: { type: 'string', description: 'Suggested filename (e.g. "rezolve-overview.html")' },
-          htmlContent: { type: 'string', description: 'Full HTML content of the artifact — saved to ~/Documents/The Ball/Artifacts/ on disk (not stored in DB)' },
+          htmlContent: { type: 'string', description: 'Full HTML content of the artifact — saved to ~/Documents/Claude/Projects/Me & My Work/13. Artifacts/ on disk (not stored in DB)' },
           tags: {
             type: 'array',
             items: { type: 'string' },
@@ -1127,9 +1127,15 @@ function validateSummary(summary: unknown): string | undefined {
   return s;
 }
 
+// Artifacts live inside the "Me & My Work" project tree so they sit beside the
+// numbered folders that already hold the rest of the work.
+// KEEP IN SYNC with artifacts_dir() in src-tauri/src/main.rs — two processes
+// write here (this MCP server and the Tauri app) and they must agree.
+const ARTIFACTS_DIR_SEGMENTS = ['Documents', 'Claude', 'Projects', 'Me & My Work', '13. Artifacts'];
+
 function saveArtifactToDisk(id: string, fileName: string | undefined, htmlContent: string): string {
   const home = process.env.HOME || '';
-  const dir = join(home, 'Documents', 'The Ball', 'Artifacts');
+  const dir = join(home, ...ARTIFACTS_DIR_SEGMENTS);
   mkdirSync(dir, { recursive: true });
   const filename = fileName || `${id}.html`;
   const filePath = join(dir, filename);

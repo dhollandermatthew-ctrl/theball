@@ -222,15 +222,21 @@ async fn save_attachment(app: tauri::AppHandle, task_id: String, filename: Strin
 }
 
 // -------------------------------------------------------------
-// Artifact file storage: ~/Documents/The Ball/Artifacts/
+// Artifact file storage:
+//   ~/Documents/Claude/Projects/Me & My Work/13. Artifacts/
+// Artifacts sit beside the numbered folders that already hold the rest of the
+// work. KEEP IN SYNC with ARTIFACTS_DIR_SEGMENTS in mcp-server/src/index.ts —
+// two processes write here (this app and the MCP server) and they must agree.
 // -------------------------------------------------------------
 
 fn artifacts_dir() -> Result<std::path::PathBuf, String> {
     let home = std::env::var("HOME").map_err(|e| format!("HOME env not set: {}", e))?;
     let dir = std::path::PathBuf::from(&home)
         .join("Documents")
-        .join("The Ball")
-        .join("Artifacts");
+        .join("Claude")
+        .join("Projects")
+        .join("Me & My Work")
+        .join("13. Artifacts");
     std::fs::create_dir_all(&dir)
         .map_err(|e| format!("Failed to create Artifacts dir: {}", e))?;
     Ok(dir)

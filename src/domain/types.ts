@@ -263,7 +263,7 @@
     tags: string[];
     type?: ArtifactType;
     domain?: ArtifactDomain;
-    filePath?: string; // Absolute path on disk: ~/Documents/The Ball/Artifacts/
+    filePath?: string; // Absolute path on disk: ~/Documents/Claude/Projects/Me & My Work/13. Artifacts/
     htmlContent?: string; // Legacy: HTML stored in DB (prefer filePath going forward)
     textContent?: string; // Stripped text for search/RAG
     fileName?: string; // Original filename
