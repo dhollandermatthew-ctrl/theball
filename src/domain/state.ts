@@ -1589,6 +1589,8 @@ loadGoals: (goals) =>
         title: r.title,
         description: r.description || '',
         tags: r.tags ? JSON.parse(r.tags) : [],
+        htmlContent: r.html_content || undefined,
+        textContent: r.text_content || undefined,
         fileName: r.file_name || r.fileName || undefined,
         meta: r.meta ? JSON.parse(r.meta) : undefined,
         status: (r.status as SavedArtifact['status']) ?? 'active',

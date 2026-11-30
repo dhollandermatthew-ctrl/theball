@@ -252,6 +252,8 @@
     title: string;
     description: string;
     tags: string[];
+    htmlContent?: string; // Full HTML for in-app rendering
+    textContent?: string; // Stripped text for search
     fileName?: string; // Original filename
     meta?: ArtifactMeta; // Structured metadata written by /understand
 
