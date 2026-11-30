@@ -198,6 +198,7 @@ export interface AppState {
     // Saved Artifacts
     addSavedArtifact: (artifact: SavedArtifact) => void;
     updateSavedArtifact: (id: string, updates: Partial<SavedArtifact>) => void;
+    touchArtifactViewed: (id: string) => void;
     deleteSavedArtifact: (id: string) => void;
 
     // Stakeholder Profiles
@@ -1293,6 +1294,15 @@ loadGoals: (goals) =>
           });
         }),
 
+      touchArtifactViewed: (id) =>
+        set((state) => {
+          const artifact = state.savedArtifacts.find((a) => a.id === id);
+          if (!artifact) return;
+          const now = new Date().toISOString();
+          artifact.lastViewedAt = now;
+          enqueue({ type: "update", table: "savedArtifacts", id, data: { lastViewedAt: now } });
+        }),
+
       deleteSavedArtifact: (id) =>
         set((state) => {
           state.savedArtifacts = state.savedArtifacts.filter((a) => a.id !== id);
@@ -1516,6 +1526,7 @@ loadGoals: (goals) =>
       try { await client.execute("ALTER TABLE saved_artifacts ADD COLUMN text_content TEXT"); } catch (_) {}
       try { await client.execute("ALTER TABLE saved_artifacts ADD COLUMN file_name TEXT"); } catch (_) {}
       try { await client.execute("ALTER TABLE saved_artifacts ADD COLUMN updatedAt TEXT"); } catch (_) {}
+      try { await client.execute("ALTER TABLE saved_artifacts ADD COLUMN lastViewedAt TEXT"); } catch (_) {}
       // Make url nullable for existing rows (already nullable in SQLite — no migration needed)
 
       // Add urls and attachments columns to tasks if they don't exist (added in v0.1.44)
@@ -1760,6 +1771,7 @@ loadGoals: (goals) =>
         status: (r.status as SavedArtifact['status']) ?? 'active',
         lastVerified: r.lastVerified || undefined,
         version: r.version ?? 1,
+        lastViewedAt: r.lastViewedAt || undefined,
         createdAt: r.createdAt,
         updatedAt: r.updatedAt || undefined,
       }));
@@ -1985,6 +1997,7 @@ loadGoals: (goals) =>
               tags: r.tags ? JSON.parse(r.tags) : [],
               fileName: r.fileName ?? undefined,
               meta: r.meta ? JSON.parse(r.meta) : undefined,
+              lastViewedAt: r.lastViewedAt ?? undefined,
               createdAt: r.createdAt,
               updatedAt: r.updatedAt ?? undefined,
             }));

@@ -288,6 +288,8 @@ export const savedArtifacts = sqliteTable("saved_artifacts", {
   lastVerified: text("lastVerified"),              // ISO date — when you last confirmed this is still relevant
   version: integer("version").default(1),         // increments on every edit
 
+  lastViewedAt: text("lastViewedAt"), // ISO date — updated each time artifact is opened
+
   createdAt: text("createdAt").notNull(),
   updatedAt: text("updatedAt"), // Set when file is replaced
 });

@@ -313,6 +313,8 @@
     lastVerified?: string; // ISO date
     version?: number;
 
+    lastViewedAt?: string; // ISO date — updated each time the artifact is opened
+
     createdAt: string;
     updatedAt?: string; // Set when file is replaced
   }

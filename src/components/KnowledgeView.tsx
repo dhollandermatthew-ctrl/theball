@@ -1,5 +1,6 @@
 import React, { useState, useRef, useCallback, useEffect, Component } from 'react';
 import { createPortal } from 'react-dom';
+import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
 
 class KnowledgeErrorBoundary extends Component<{ children: React.ReactNode }, { error: Error | null }> {
   state = { error: null };
@@ -801,6 +802,7 @@ const KnowledgeViewInner: React.FC = () => {
   const savedArtifacts = useAppStore((s) => s.savedArtifacts);
   const addSavedArtifact = useAppStore((s) => s.addSavedArtifact);
   const updateSavedArtifact = useAppStore((s) => s.updateSavedArtifact);
+  const touchArtifactViewed = useAppStore((s) => s.touchArtifactViewed);
   const deleteSavedArtifact = useAppStore((s) => s.deleteSavedArtifact);
 
   const [activeTab, setActiveTab] = useState<'documents' | 'commands' | 'created'>('commands');
@@ -1314,6 +1316,7 @@ const KnowledgeViewInner: React.FC = () => {
               onEdit={(a) => { setEditingArtifact(a); setShowAddArtifactModal(true); }}
               onDelete={(id) => deleteSavedArtifact(id)}
               onReplace={(a) => { setReplacingArtifact(a); replaceFileInputRef.current?.click(); }}
+              onView={(id) => touchArtifactViewed(id)}
             />
           ) : activeTab === 'commands' ? (
             <CommandsPanel
@@ -2577,30 +2580,55 @@ function ArtifactsPanel({
   onEdit,
   onDelete,
   onReplace,
+  onView,
 }: {
   artifacts: SavedArtifact[];
   onAdd: () => void;
   onEdit: (a: SavedArtifact) => void;
   onDelete: (id: string) => void;
   onReplace: (artifact: SavedArtifact) => void;
+  onView: (id: string) => void;
 }) {
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [downloadToast, setDownloadToast] = useState<{ type: 'success' | 'error'; message: string; filename?: string } | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
+  const [activeTagFilter, setActiveTagFilter] = useState<string | null>(null);
   const [viewingArtifact, setViewingArtifact] = useState<SavedArtifact | null>(null);
   const [presentMode, setPresentMode] = useState(false);
   const [toolbarVisible, setToolbarVisible] = useState(true);
   const toolbarTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const presentOverlayRef = useRef<HTMLDivElement | null>(null);
 
+  const openInWindow = (artifact: SavedArtifact, fullscreen = false) => {
+    if (!artifact.url) return;
+    try {
+      new WebviewWindow(`artifact-${artifact.id}`, {
+        url: artifact.url,
+        title: artifact.title,
+        width: fullscreen ? undefined : 1200,
+        height: fullscreen ? undefined : 800,
+        center: !fullscreen,
+        fullscreen,
+        focus: true,
+      });
+    } catch {
+      // Tauri not available (web dev mode) — fall back to new tab
+      window.open(artifact.url, '_blank');
+    }
+  };
+
   const enterPresent = () => {
-    setPresentMode(true);
-    setToolbarVisible(true);
-    // request OS fullscreen
-    setTimeout(() => {
-      presentOverlayRef.current?.requestFullscreen?.().catch(() => {});
-    }, 50);
+    if (viewingArtifact?.url) {
+      openInWindow(viewingArtifact, true);
+    } else {
+      // Legacy: in-app fullscreen overlay for non-URL artifacts
+      setPresentMode(true);
+      setToolbarVisible(true);
+      setTimeout(() => {
+        presentOverlayRef.current?.requestFullscreen?.().catch(() => {});
+      }, 50);
+    }
   };
 
   const exitPresent = () => {
@@ -2642,18 +2670,25 @@ function ArtifactsPanel({
     setTimeout(() => setDownloadToast(null), 4000);
   };
 
-  // Keyword filter
-  const q = searchQuery.toLowerCase().trim();
-  const filtered = q
-    ? artifacts.filter((a) => {
-        const hay = [a.title, a.description, a.tags.join(' '), a.fileName || ''].join(' ').toLowerCase();
-        return q.split(/\s+/).every((word) => hay.includes(word));
-      })
-    : artifacts;
+  // Collect all unique tags across all artifacts for filter chips
+  const allTags = Array.from(new Set(artifacts.flatMap((a) => a.tags))).sort();
 
-  const sorted = [...filtered].sort(
-    (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-  );
+  // Keyword + tag filter
+  const q = searchQuery.toLowerCase().trim();
+  const filtered = artifacts.filter((a) => {
+    if (activeTagFilter && !a.tags.includes(activeTagFilter)) return false;
+    if (!q) return true;
+    const hay = [a.title, a.description, a.tags.join(' '), a.fileName || ''].join(' ').toLowerCase();
+    return q.split(/\s+/).every((word) => hay.includes(word));
+  });
+
+  // Sort: recently viewed first, then by createdAt
+  const sorted = [...filtered].sort((a, b) => {
+    const av = a.lastViewedAt ? new Date(a.lastViewedAt).getTime() : 0;
+    const bv = b.lastViewedAt ? new Date(b.lastViewedAt).getTime() : 0;
+    if (av !== bv) return bv - av;
+    return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+  });
 
   // In-app artifact viewer
   if (viewingArtifact) {
@@ -2705,18 +2740,37 @@ function ArtifactsPanel({
             )}
           </div>
         </div>
-        {/* Artifact viewer — iframe loads from Claude URL */}
-        {viewingArtifact.url ? (
-          <iframe
-            src={viewingArtifact.url}
-            className="flex-1 w-full rounded-xl border border-slate-200 bg-white"
-            title={viewingArtifact.title}
-          />
-        ) : (
-          <div className="flex-1 flex items-center justify-center text-slate-400 text-sm">
-            No Claude URL saved for this artifact.
-          </div>
-        )}
+        {/* Artifact viewer — opens in native Tauri window (bypasses X-Frame-Options) */}
+        <div className="flex-1 flex flex-col items-center justify-center gap-4 rounded-xl border border-slate-200 bg-slate-50">
+          {viewingArtifact.url ? (
+            <>
+              <div className="text-center space-y-1">
+                <p className="text-sm font-semibold text-slate-700">{viewingArtifact.title}</p>
+                {viewingArtifact.description && (
+                  <p className="text-xs text-slate-500 max-w-sm">{viewingArtifact.description}</p>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => openInWindow(viewingArtifact)}
+                  className="flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold bg-indigo-600 hover:bg-indigo-700 text-white transition-colors"
+                >
+                  <Maximize2 size={14} />
+                  Open in window
+                </button>
+                <button
+                  onClick={() => openInWindow(viewingArtifact, true)}
+                  className="flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 transition-colors"
+                >
+                  Present
+                </button>
+              </div>
+              <p className="text-[11px] text-slate-400">Opens as a native window — full artifact, no iframe restrictions</p>
+            </>
+          ) : (
+            <p className="text-sm text-slate-400">No Claude URL saved for this artifact.</p>
+          )}
+        </div>
 
         {/* Present mode — full-window overlay */}
         {presentMode && viewingArtifact.url && createPortal(
@@ -2786,6 +2840,33 @@ function ArtifactsPanel({
         </button>
       </div>
 
+      {/* Tag filter chips */}
+      {allTags.length > 0 && (
+        <div className="flex items-center gap-1.5 flex-wrap">
+          {allTags.map((tag) => (
+            <button
+              key={tag}
+              onClick={() => setActiveTagFilter(activeTagFilter === tag ? null : tag)}
+              className={`px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors ${
+                activeTagFilter === tag
+                  ? 'bg-indigo-600 text-white'
+                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+              }`}
+            >
+              {tag}
+            </button>
+          ))}
+          {activeTagFilter && (
+            <button
+              onClick={() => setActiveTagFilter(null)}
+              className="px-2 py-1 rounded-full text-[11px] text-slate-400 hover:text-slate-600 transition-colors"
+            >
+              Clear
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Grid */}
       {sorted.length === 0 ? (
         <div className="flex-1 flex flex-col items-center justify-center text-center gap-3">
@@ -2813,7 +2894,7 @@ function ArtifactsPanel({
             >
               <div
                 className="p-4 flex flex-col gap-2 flex-1 cursor-pointer"
-                onClick={() => setViewingArtifact(artifact)}
+                onClick={() => { setViewingArtifact(artifact); onView(artifact.id); }}
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex-1 min-w-0">
@@ -2853,10 +2934,31 @@ function ArtifactsPanel({
                 {artifact.description && (
                   <p className="text-xs text-slate-500 leading-relaxed line-clamp-2">{artifact.description}</p>
                 )}
+                {artifact.tags.length > 0 && (
+                  <div className="flex flex-wrap gap-1 mt-1">
+                    {artifact.tags.map((tag) => (
+                      <button
+                        key={tag}
+                        onClick={(e) => { e.stopPropagation(); setActiveTagFilter(activeTagFilter === tag ? null : tag); }}
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-medium transition-colors ${
+                          activeTagFilter === tag
+                            ? 'bg-indigo-100 text-indigo-700'
+                            : 'bg-slate-100 text-slate-500 hover:bg-indigo-50 hover:text-indigo-600'
+                        }`}
+                      >
+                        {tag}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
               <div className="flex items-center justify-between gap-2 px-4 py-2.5 bg-slate-50 border-t border-slate-100">
                 <div className="flex items-center gap-1.5 min-w-0">
-                  {artifact.updatedAt ? (
+                  {artifact.lastViewedAt ? (
+                    <span className="text-[11px] text-slate-400">
+                      Viewed {new Date(artifact.lastViewedAt).toLocaleDateString()}
+                    </span>
+                  ) : artifact.updatedAt ? (
                     <span className="text-[11px] text-slate-400">
                       Updated {new Date(artifact.updatedAt).toLocaleDateString()}
                     </span>
