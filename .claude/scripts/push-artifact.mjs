@@ -1,11 +1,26 @@
 #!/usr/bin/env node
+// Push a Claude artifact into The Ball.
+//
+// Data governance: the HTML is written to disk on this machine and ONLY its
+// path goes to Turso. Never insert html_content / text_content — artifact
+// content must not leave the company.
 import { createClient } from '@libsql/client';
-import { readFileSync } from 'fs';
+import { readFileSync, writeFileSync, mkdirSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const projectRoot = join(__dirname, '..', '..');
+
+// KEEP IN SYNC with artifacts_dir() in src-tauri/src/main.rs and
+// ARTIFACTS_DIR_SEGMENTS in mcp-server/src/index.ts.
+const ARTIFACTS_DIR = join(
+  process.env.HOME,
+  'Documents', 'Claude', 'Projects', 'Me & My Work', '13. Artifacts'
+);
+
+const ARTIFACT_TYPES = ['understand', 'breakdown', 'handoff', 'prep', 'overview', 'decision', 'reference', 'other'];
+const ARTIFACT_DOMAINS = ['work', 'personal'];
 
 function parseEnv(path) {
   try {
@@ -29,11 +44,26 @@ function getArg(name) {
 const url = getArg('url');
 const title = getArg('title');
 const description = getArg('description') || '';
+const summary = getArg('summary') || null;
+const type = getArg('type') || 'other';
+const domain = getArg('domain') || 'work';
 const tagsRaw = getArg('tags') || '';
 const htmlFile = getArg('html-file');
 
 if (!url || !title) {
-  console.error('Usage: push-artifact.mjs --url <url> --title <title> [--description <desc>] [--tags <tag1,tag2>] [--html-file <path>]');
+  console.error('Usage: push-artifact.mjs --url <url> --title <title> --type <type> [--domain work|personal] [--summary <=120 chars] [--description <desc>] [--tags <tag1,tag2>] [--html-file <path>]');
+  process.exit(1);
+}
+if (!ARTIFACT_TYPES.includes(type)) {
+  console.error(`Invalid --type "${type}". One of: ${ARTIFACT_TYPES.join(', ')}`);
+  process.exit(1);
+}
+if (!ARTIFACT_DOMAINS.includes(domain)) {
+  console.error(`Invalid --domain "${domain}". One of: ${ARTIFACT_DOMAINS.join(', ')}`);
+  process.exit(1);
+}
+if (summary && summary.length > 120) {
+  console.error(`--summary is ${summary.length} chars; max 120. Put the long version in --description.`);
   process.exit(1);
 }
 
@@ -41,10 +71,31 @@ const tags = tagsRaw
   ? JSON.stringify(tagsRaw.split(',').map(t => t.trim()).filter(Boolean))
   : '[]';
 
-let htmlContent = null;
+// Readable filename — this folder is meant to be browsable in Finder.
+function slug(t) {
+  return t
+    .replace(/[—–]/g, '-')
+    .replace(/[^a-zA-Z0-9\s-]/g, '')
+    .trim()
+    .replace(/\s+/g, '-')
+    .replace(/-+/g, '-')
+    .toLowerCase()
+    .slice(0, 70);
+}
+
+let filePath = null;
+let fileName = null;
 if (htmlFile) {
-  try { htmlContent = readFileSync(htmlFile, 'utf8'); } catch (e) {
-    console.warn(`Warning: could not read HTML file: ${e.message}`);
+  try {
+    const html = readFileSync(htmlFile, 'utf8');
+    mkdirSync(ARTIFACTS_DIR, { recursive: true });
+    fileName = `${slug(title)}.html`;
+    filePath = join(ARTIFACTS_DIR, fileName);
+    writeFileSync(filePath, html, 'utf8');
+  } catch (e) {
+    console.warn(`Warning: could not save HTML: ${e.message}`);
+    filePath = null;
+    fileName = null;
   }
 }
 
@@ -62,15 +113,17 @@ const id = Math.random().toString(36).slice(2) + Math.random().toString(36).slic
 const createdAt = new Date().toISOString();
 
 await client.execute({
-  sql: `INSERT INTO saved_artifacts (id, url, title, description, tags, html_content, createdAt)
-        VALUES (?, ?, ?, ?, ?, ?, ?)`,
-  args: [id, url, title, description, tags, htmlContent, createdAt],
+  sql: `INSERT INTO saved_artifacts
+          (id, url, title, description, summary, type, domain, tags, file_path, file_name, createdAt)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  args: [id, url, title, description, summary, type, domain, tags, filePath, fileName, createdAt],
 });
 
-console.log(`✓ Saved: "${title}"`);
+console.log(`✓ Saved: "${title}"  [${type} · ${domain}]`);
 console.log(`  ID: ${id}`);
-if (htmlContent) {
-  console.log(`  HTML: ${Math.round(htmlContent.length / 1024)}KB captured — available offline on any machine`);
+if (filePath) {
+  console.log(`  HTML: ${Math.round(readFileSync(filePath, 'utf8').length / 1024)}KB → ${filePath}`);
+  console.log(`  Turso holds the path only — the content stays on this machine.`);
 } else {
-  console.log(`  HTML: not captured — open the URL and use the Download button in The Ball`);
+  console.log(`  HTML: not captured — the artifact will open in a window instead of inline.`);
 }
