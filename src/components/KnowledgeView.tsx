@@ -26,6 +26,7 @@ import {
   RefreshCw, ExternalLink, Maximize2,
 } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
+import { open as shellOpen } from '@tauri-apps/plugin-shell';
 import { Document, Page, pdfjs } from 'react-pdf';
 pdfjs.GlobalWorkerOptions.workerSrc = `https://unpkg.com/pdfjs-dist@${pdfjs.version}/build/pdf.worker.min.mjs`;
 
@@ -2613,8 +2614,8 @@ function ArtifactsPanel({
         focus: true,
       });
     } catch {
-      // Tauri not available (web dev mode) — fall back to new tab
-      window.open(artifact.url, '_blank');
+      // Tauri not available (web dev mode) — fall back to shell open
+      shellOpen(artifact.url).catch(() => window.open(artifact.url, '_blank'));
     }
   };
 
@@ -2727,15 +2728,13 @@ function ArtifactsPanel({
                   <Maximize2 size={12} />
                   Present
                 </button>
-                <a
-                  href={viewingArtifact.url}
-                  target="_blank"
-                  rel="noreferrer"
+                <button
+                  onClick={() => shellOpen(viewingArtifact.url!)}
                   className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-700 text-white transition-colors"
                 >
                   <ExternalLink size={12} />
                   Open in Claude
-                </a>
+                </button>
               </>
             )}
           </div>
@@ -2970,16 +2969,14 @@ function ArtifactsPanel({
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
                   {artifact.url && (
-                    <a
-                      href={artifact.url}
-                      target="_blank"
-                      rel="noreferrer"
+                    <button
+                      onClick={(e) => { e.stopPropagation(); shellOpen(artifact.url!); }}
                       title="Open in Claude to edit"
                       className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-50 border border-indigo-200 text-indigo-700 text-[11px] font-semibold hover:bg-indigo-100 transition-colors"
                     >
                       <ExternalLink size={10} />
                       Open in Claude
-                    </a>
+                    </button>
                   )}
                 </div>
               </div>
