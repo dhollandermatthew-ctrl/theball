@@ -142,7 +142,7 @@ export const productKnowledge = sqliteTable("product_knowledge", {
   editableContent: text("editableContent"), // User-edited Markdown (preferred over content)
 
   // File Storage (for documents only)
-  filePath: text("filePath"), // Absolute path on disk: ~/Documents/The Ball/Knowledge/
+  filePath: text("filePath"), // Absolute path on disk: ~/Documents/Claude/Projects/Me & My Work/05. Knowledge/
   fileData: text("fileData"), // Legacy: base64 bytes (kept for migration, no longer written)
   fileName: text("fileName"), // Original filename
   fileType: text("fileType"), // MIME type

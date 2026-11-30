@@ -2661,28 +2661,51 @@ function ArtifactsPanel({
     }
   };
 
+  // One click opens the artifact itself — never an interstitial with a button
+  // on it. Where the content lives decides which viewer opens, not the user.
   const handleCardClick = async (artifact: SavedArtifact) => {
-    setViewingArtifact(artifact);
-    setViewingHtml(null);
     onView(artifact.id);
     setFlashId(artifact.id);
     setTimeout(() => setFlashId(null), 300);
 
-    // Load HTML from disk if filePath is set
+    let html: string | null = artifact.htmlContent || null;
+
+    // Local copy on disk — the normal path once artifacts carry their HTML.
     if (artifact.filePath) {
+      setViewingArtifact(artifact);
+      setViewingHtml(null);
       setViewingLoading(true);
       try {
         const bytes: number[] = await invoke('read_knowledge_file', { path: artifact.filePath });
-        const html = new TextDecoder().decode(new Uint8Array(bytes));
-        setViewingHtml(html);
+        html = new TextDecoder().decode(new Uint8Array(bytes));
       } catch {
-        setViewingHtml(null);
-      } finally {
-        setViewingLoading(false);
+        // File moved or unreadable — fall back to whatever else we have.
       }
-    } else if (artifact.htmlContent) {
-      setViewingHtml(artifact.htmlContent);
+      setViewingLoading(false);
+      if (html) {
+        setViewingHtml(html);
+        return;
+      }
+      setViewingArtifact(null);
     }
+
+    if (html) {
+      setViewingArtifact(artifact);
+      setViewingHtml(html);
+      return;
+    }
+
+    // No local copy. claude.ai refuses to be framed, so an inline panel could
+    // only ever show a dead end with an "Open in Window" button on it. Skip
+    // the middleman and open the real thing.
+    if (artifact.url) {
+      openInWindow(artifact);
+      return;
+    }
+
+    // No content and no URL: metadata is all there is to show.
+    setViewingArtifact(artifact);
+    setViewingHtml(null);
   };
 
   const handleCopyId = (e: React.MouseEvent, id: string) => {
@@ -2961,31 +2984,6 @@ function ArtifactsPanel({
                   sandbox="allow-scripts allow-same-origin"
                   title={viewingArtifact.title}
                 />
-              ) : viewingArtifact.url ? (
-                <div className="h-full flex flex-col items-center justify-center gap-4 text-center p-8">
-                  <div className="w-14 h-14 rounded-2xl bg-indigo-50 flex items-center justify-center">
-                    <ExternalLink size={24} className="text-indigo-500" />
-                  </div>
-                  <div>
-                    <p className="font-semibold text-slate-700">This artifact lives on Claude.ai</p>
-                    <p className="text-sm text-slate-500 mt-1 max-w-xs">Open it in a native window to view and interact with it, or open in Claude to edit.</p>
-                  </div>
-                  <div className="flex gap-3">
-                    <button
-                      onClick={() => openInWindow(viewingArtifact)}
-                      className="flex items-center gap-2 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold transition-colors"
-                    >
-                      <ExternalLink size={13} />
-                      Open in Window
-                    </button>
-                    <button
-                      onClick={() => shellOpen(viewingArtifact.url!)}
-                      className="flex items-center gap-2 px-4 py-2 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-700 text-sm transition-colors"
-                    >
-                      Open in Claude
-                    </button>
-                  </div>
-                </div>
               ) : (
                 <div className="p-6 space-y-4">
                   {viewingArtifact.meta?.anchorDecision && (
@@ -3010,7 +3008,7 @@ function ArtifactsPanel({
                       </div>
                     </div>
                   )}
-                  <p className="text-sm text-slate-400 italic">No content stored locally. Add a Claude URL when saving to enable native window viewing.</p>
+                  <p className="text-sm text-slate-400 italic">No content stored locally and no Claude URL — nothing to open.</p>
                 </div>
               )}
             </div>

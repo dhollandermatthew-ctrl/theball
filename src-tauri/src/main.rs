@@ -130,15 +130,19 @@ fn reveal_in_finder(path: String) -> Result<(), String> {
 }
 
 // -------------------------------------------------------------
-// Knowledge file storage: ~/Documents/The Ball/Knowledge/
+// Knowledge file storage:
+//   ~/Documents/Claude/Projects/Me & My Work/05. Knowledge/
+// Sits beside the artifacts folder in the same project tree.
 // -------------------------------------------------------------
 
 fn knowledge_dir() -> Result<std::path::PathBuf, String> {
     let home = std::env::var("HOME").map_err(|e| format!("HOME env not set: {}", e))?;
     let dir = std::path::PathBuf::from(&home)
         .join("Documents")
-        .join("The Ball")
-        .join("Knowledge");
+        .join("Claude")
+        .join("Projects")
+        .join("Me & My Work")
+        .join("05. Knowledge");
     std::fs::create_dir_all(&dir)
         .map_err(|e| format!("Failed to create Knowledge dir: {}", e))?;
     Ok(dir)

@@ -3,7 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 
 // -------------------------------------------------------------
 // Tauri-backed disk storage for Knowledge files
-// Files live at: ~/Documents/The Ball/Knowledge/
+// Files live at: ~/Documents/Claude/Projects/Me & My Work/05. Knowledge/
 // -------------------------------------------------------------
 
 export async function saveKnowledgeFile(filename: string, data: Uint8Array): Promise<string> {

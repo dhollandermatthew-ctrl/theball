@@ -166,7 +166,7 @@
     collection?: string;     // UserCollection id
 
     // File metadata (documents only)
-    filePath?: string; // Absolute path on disk: ~/Documents/The Ball/Knowledge/
+    filePath?: string; // Absolute path on disk: ~/Documents/Claude/Projects/Me & My Work/05. Knowledge/
     fileData?: string; // Legacy base64 — only present on old items imported before disk storage
     fileName?: string;
     fileType?: string; // MIME type
