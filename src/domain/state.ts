@@ -1,7 +1,7 @@
   // FILE: src/domain/state.ts
   import { create } from "zustand";
   import { immer } from "zustand/middleware/immer";
-  import type { Goal, MeetingSpace, HealthData, MeetingRecord, SpaceNotePage, BloodWorkRecord, WorkoutRecord, PersonalProfile, ProductKnowledgeItem, KnowledgeCommand, TranscriptRecord, SpeakerUtterance, UserCollection, SavedArtifact, StakeholderProfile, TalkTrack } from "./types";
+  import type { Goal, MeetingSpace, HealthData, MeetingRecord, SpaceNotePage, BloodWorkRecord, WorkoutRecord, PersonalProfile, ProductKnowledgeItem, KnowledgeCommand, TranscriptRecord, SpeakerUtterance, UserCollection, SavedArtifact, StakeholderProfile, TalkTrack, Signal, SlackChannelConfig } from "./types";
 
   import { enqueue, triggerSync } from "@/db/sync";
   import { db, client } from "@/db/client";
@@ -25,6 +25,7 @@
     savedArtifacts as savedArtifactsTable,
     stakeholderProfiles as stakeholderProfilesTable,
     talkTracks as talkTracksTable,
+    signals as signalsTable,
   } from "@/db/schema";
 
   export const CURRENT_STATE_VERSION = 7;
@@ -114,6 +115,8 @@ export interface AppState {
   savedArtifacts: SavedArtifact[];
   stakeholderProfiles: StakeholderProfile[];
   talkTracks: TalkTrack[];
+  signals: Signal[];
+  slackChannelConfigs: SlackChannelConfig[];
 
   settings: Settings;
 
@@ -211,6 +214,12 @@ export interface AppState {
     updateTalkTrack: (id: string, updates: Partial<TalkTrack>) => void;
     deleteTalkTrack: (id: string) => void;
 
+    // Signals
+    addSignal: (signal: Signal) => void;
+    updateSignal: (id: string, updates: Partial<Signal>) => void;
+    deleteSignal: (id: string) => void;
+    setSlackChannelConfigs: (configs: SlackChannelConfig[]) => void;
+
     // helpers
     getNoteCount: (id: string) => number;
   }
@@ -238,6 +247,8 @@ export const defaultState: Pick<
   | "savedArtifacts"
   | "stakeholderProfiles"
   | "talkTracks"
+  | "signals"
+  | "slackChannelConfigs"
   | "settings"
   | "hydrated"
 > = {
@@ -260,6 +271,13 @@ export const defaultState: Pick<
   savedArtifacts: [],
   stakeholderProfiles: [],
   talkTracks: [],
+  signals: [],
+  slackChannelConfigs: (() => {
+    try {
+      const stored = localStorage.getItem('theball-slack-channel-configs');
+      return stored ? JSON.parse(stored) : [];
+    } catch { return []; }
+  })(),
 
     settings: {
     zoom: 1,
@@ -1409,6 +1427,61 @@ loadGoals: (goals) =>
           state.talkTracks = state.talkTracks.filter((t) => t.id !== id);
           enqueue({ type: "delete", table: "talkTracks", id });
         }),
+
+      // ---------------------- SIGNALS ----------------------
+      addSignal: (signal) =>
+        set((state) => {
+          // Skip if already exists (deduplicate by channelId+messageTs)
+          const exists = state.signals.some(
+            (s) => s.channelId === signal.channelId && s.messageTs === signal.messageTs
+          );
+          if (exists) return;
+          state.signals = [signal, ...state.signals];
+          // Only status metadata goes to Turso (no text, authorName, aiDraft)
+          enqueue({
+            type: "insert",
+            table: "signals",
+            data: {
+              id: signal.id,
+              source: signal.source,
+              channelId: signal.channelId,
+              channelName: signal.channelName,
+              messageTs: signal.messageTs,
+              status: signal.status,
+              createdAt: signal.createdAt,
+              updatedAt: signal.updatedAt ?? null,
+            },
+          });
+        }),
+
+      updateSignal: (id, updates) =>
+        set((state) => {
+          const signal = state.signals.find((s) => s.id === id);
+          if (!signal) return;
+          Object.assign(signal, updates);
+          signal.updatedAt = new Date().toISOString();
+          // Only sync status and updatedAt to Turso
+          enqueue({
+            type: "update",
+            table: "signals",
+            id,
+            data: { status: signal.status, updatedAt: signal.updatedAt },
+          });
+        }),
+
+      deleteSignal: (id) =>
+        set((state) => {
+          state.signals = state.signals.filter((s) => s.id !== id);
+          enqueue({ type: "delete", table: "signals", id });
+        }),
+
+      setSlackChannelConfigs: (configs) =>
+        set((state) => {
+          state.slackChannelConfigs = configs;
+          try {
+            localStorage.setItem('theball-slack-channel-configs', JSON.stringify(configs));
+          } catch {}
+        }),
     }))
   );
 
@@ -1572,6 +1645,20 @@ loadGoals: (goals) =>
         )`);
       } catch (_) { /* table already exists */ }
 
+      // Create signals table if it doesn't exist yet
+      try {
+        await client.execute(`CREATE TABLE IF NOT EXISTS signals (
+          id TEXT PRIMARY KEY,
+          source TEXT NOT NULL DEFAULT 'slack',
+          channel_id TEXT NOT NULL,
+          channel_name TEXT NOT NULL DEFAULT '',
+          message_ts TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT 'new',
+          createdAt TEXT NOT NULL,
+          updatedAt TEXT
+        )`);
+      } catch (_) { /* table already exists */ }
+
       const queryStart = performance.now();
       const [
         taskRows,
@@ -1590,6 +1677,7 @@ loadGoals: (goals) =>
         artifactRows,
         stakeholderRows,
         talkTrackRows,
+        signalRows,
       ] = await Promise.all([
         db.select().from(tasksTable),
         db.select().from(oneOnOneTable),
@@ -1607,6 +1695,7 @@ loadGoals: (goals) =>
         db.select().from(savedArtifactsTable),
         db.select().from(stakeholderProfilesTable),
         db.select().from(talkTracksTable),
+        db.select().from(signalsTable),
       ]);
       
       console.log(`[Init] Turso queries took ${Math.round(performance.now() - queryStart)}ms`);
@@ -1900,6 +1989,35 @@ loadGoals: (goals) =>
           createdAt: r.createdAt,
           updatedAt: r.updatedAt,
         }));
+        // Signals: load status metadata from Turso; merge with any in-memory local data
+        // (text/authorName/aiDraft only live in memory — Turso has status only)
+        const tursoSignalMap = new Map(signalRows.map((r: any) => [r.id, r]));
+        const existingSignals = s.signals;
+        s.signals = signalRows.map((r: any) => {
+          const existing = existingSignals.find((sig: Signal) => sig.id === r.id);
+          return {
+            id: r.id,
+            source: (r.source as Signal['source']) ?? 'slack',
+            channelId: r.channel_id,
+            channelName: r.channel_name ?? '',
+            messageTs: r.message_ts,
+            status: (r.status as Signal['status']) ?? 'new',
+            // Preserve local-only fields from in-memory state
+            authorId: existing?.authorId,
+            authorName: existing?.authorName,
+            text: existing?.text,
+            permalink: existing?.permalink,
+            aiDraft: existing?.aiDraft,
+            createdAt: r.createdAt,
+            updatedAt: r.updatedAt ?? undefined,
+          } as Signal;
+        });
+        // Also keep any local signals not yet synced to Turso
+        for (const sig of existingSignals) {
+          if (!tursoSignalMap.has(sig.id)) {
+            s.signals.push(sig);
+          }
+        }
         s.hydrated = true;
       });
       

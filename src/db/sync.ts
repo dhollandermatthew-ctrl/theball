@@ -19,6 +19,7 @@ import {
   savedArtifacts,
   stakeholderProfiles,
   talkTracks,
+  signals,
 } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { 
@@ -89,7 +90,11 @@ type Change =
   // TALK TRACKS
   | { type: "insert"; table: "talkTracks"; data: any }
   | { type: "update"; table: "talkTracks"; id: string; data: any }
-  | { type: "delete"; table: "talkTracks"; id: string };
+  | { type: "delete"; table: "talkTracks"; id: string }
+  // SIGNALS
+  | { type: "insert"; table: "signals"; data: any }
+  | { type: "update"; table: "signals"; id: string; data: any }
+  | { type: "delete"; table: "signals"; id: string };
 
 // ==================== PERSISTENT SYNC QUEUE ====================
 
@@ -502,6 +507,22 @@ async function apply(change: Change) {
       }
       if (change.type === "delete") {
         return db.delete(talkTracks).where(eq(talkTracks.id, change.id));
+      }
+      break;
+
+    // ---------------- SIGNALS ----------------
+    case "signals":
+      if (change.type === "insert") {
+        return db.insert(signals).values(change.data);
+      }
+      if (change.type === "update") {
+        return db
+          .update(signals)
+          .set(change.data)
+          .where(eq(signals.id, change.id));
+      }
+      if (change.type === "delete") {
+        return db.delete(signals).where(eq(signals.id, change.id));
       }
       break;
 

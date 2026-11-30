@@ -270,6 +270,20 @@ export const talkTracks = sqliteTable("talk_tracks", {
 });
 
 // -----------------------------------------------------
+// SIGNALS TABLE (status metadata only — content stays local)
+// -----------------------------------------------------
+export const signals = sqliteTable("signals", {
+  id: text("id").primaryKey(),
+  source: text("source").notNull().default("slack"),
+  channelId: text("channel_id").notNull(),
+  channelName: text("channel_name").notNull().default(""),
+  messageTs: text("message_ts").notNull(),
+  status: text("status").notNull().default("new"),
+  createdAt: text("createdAt").notNull(),
+  updatedAt: text("updatedAt"),
+});
+
+// -----------------------------------------------------
 // SAVED ARTIFACTS TABLE
 // -----------------------------------------------------
 export const savedArtifacts = sqliteTable("saved_artifacts", {

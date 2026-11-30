@@ -12,6 +12,7 @@ import { HealthView } from "./components/HealthView";
 import { KnowledgeView } from "./components/KnowledgeView";
 import { TranscriptsView } from "./components/TranscriptsView";
 import { TalkTracksView } from "./components/TalkTracksView";
+import { SignalsView } from "./components/SignalsView";
 import { AITaskEntryModal } from "./components/AITaskEntryModal";
 
 import { generateId, getRandomColor } from "./domain/utils";
@@ -276,6 +277,8 @@ function App() {
           <TranscriptsView />
         ) : currentView === "talk-tracks" ? (
           <TalkTracksView />
+        ) : currentView === "signals" ? (
+          <SignalsView />
         ) : activePerson ? (
           <OneOnOneTaskView
             person={activePerson}

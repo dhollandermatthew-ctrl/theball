@@ -18,6 +18,7 @@ import {
   ChevronRight,
   Users,
   PresentationIcon,
+  Zap,
 } from "lucide-react";
 
 import { OneOnOnePerson } from "@/domain/state";
@@ -464,6 +465,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
   >
     <PresentationIcon size={18} className={cn("transition-colors", currentView === "talk-tracks" ? "text-blue-600" : "text-slate-400")} />
     Talk Tracks
+  </button>
+
+  {/* Signals */}
+  <button
+    onClick={() => onNavigate("signals")}
+    className={cn(
+      "w-full flex items-center gap-2 px-3 py-2 text-sm rounded-md transition-colors",
+      currentView === "signals"
+        ? "bg-white text-slate-900 shadow-sm border border-slate-200"
+        : "text-slate-600 hover:bg-slate-200/50 hover:text-slate-900"
+    )}
+  >
+    <Zap size={18} className={cn("transition-colors", currentView === "signals" ? "text-amber-500" : "text-slate-400")} />
+    Signals
   </button>
 
   {/* More toggle */}

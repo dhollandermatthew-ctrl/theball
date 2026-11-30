@@ -364,3 +364,34 @@
     createdAt: string;
     updatedAt: string;
   }
+
+  // --------------------------------------------------
+  // SIGNALS (Slack inbox / reply queue)
+  // Data governance: text, authorName, aiDraft stay LOCAL ONLY (memory + localStorage)
+  // Only status metadata goes to Turso
+  // --------------------------------------------------
+
+  export type SignalStatus = 'new' | 'queued' | 'dismissed' | 'done';
+  export type SignalSource = 'slack';
+
+  export interface Signal {
+    id: string;
+    source: SignalSource;
+    channelId: string;
+    channelName: string;
+    messageTs: string;             // Slack message timestamp (unique ID)
+    authorId?: string;
+    authorName?: string;           // NOT stored in Turso
+    text?: string;                 // NOT stored in Turso
+    permalink?: string;
+    status: SignalStatus;
+    aiDraft?: string;              // NOT stored in Turso
+    createdAt: string;
+    updatedAt?: string;
+  }
+
+  export interface SlackChannelConfig {
+    id: string;
+    name: string;
+    enabled: boolean;
+  }
