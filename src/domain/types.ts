@@ -246,12 +246,23 @@
     sourceCommand?: string;  // e.g. "understand"
   }
 
+  // The shape of the artifact. Closed vocabulary — enforced by the MCP on write.
+  export type ArtifactType =
+    | 'understand' | 'breakdown' | 'handoff' | 'prep'
+    | 'overview' | 'decision' | 'reference' | 'other';
+
+  // Orthogonal to type: a decision can be work or personal.
+  export type ArtifactDomain = 'work' | 'personal';
+
   export interface SavedArtifact {
     id: string;
     url?: string; // Optional link back to Claude to edit; upsert key for MCP
-    title: string;
-    description: string;
+    title: string;         // Grammar: "Topic — Qualifier". Type never appears here.
+    summary?: string;      // <=120 chars, for the card
+    description: string;   // Long-form, for search/RAG
     tags: string[];
+    type?: ArtifactType;
+    domain?: ArtifactDomain;
     filePath?: string; // Absolute path on disk: ~/Documents/The Ball/Artifacts/
     htmlContent?: string; // Legacy: HTML stored in DB (prefer filePath going forward)
     textContent?: string; // Stripped text for search/RAG

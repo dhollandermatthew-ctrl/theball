@@ -1078,6 +1078,9 @@ loadGoals: (goals) =>
               title: artifact.title,
               description: artifact.description,
               tags: JSON.stringify(artifact.tags),
+              type: artifact.type ?? null,
+              domain: artifact.domain ?? 'work',
+              summary: artifact.summary ?? null,
               filePath: artifact.filePath ?? null,
               fileName: artifact.fileName ?? null,
               meta: artifact.meta ? JSON.stringify(artifact.meta) : null,
@@ -1397,6 +1400,10 @@ loadGoals: (goals) =>
       try { await client.execute("ALTER TABLE saved_artifacts ADD COLUMN file_name TEXT"); } catch (_) {}
       try { await client.execute("ALTER TABLE saved_artifacts ADD COLUMN updatedAt TEXT"); } catch (_) {}
       try { await client.execute("ALTER TABLE saved_artifacts ADD COLUMN lastViewedAt TEXT"); } catch (_) {}
+      // Promoted from meta JSON to real columns so the library can group/filter without parsing (v0.1.80)
+      try { await client.execute("ALTER TABLE saved_artifacts ADD COLUMN type TEXT"); } catch (_) {}
+      try { await client.execute("ALTER TABLE saved_artifacts ADD COLUMN domain TEXT DEFAULT 'work'"); } catch (_) {}
+      try { await client.execute("ALTER TABLE saved_artifacts ADD COLUMN summary TEXT"); } catch (_) {}
       // Make url nullable for existing rows (already nullable in SQLite — no migration needed)
 
       // Add urls and attachments columns to tasks if they don't exist (added in v0.1.44)
@@ -1591,6 +1598,9 @@ loadGoals: (goals) =>
         title: r.title,
         description: r.description || '',
         tags: r.tags ? JSON.parse(r.tags) : [],
+        type: r.type || undefined,
+        domain: (r.domain as SavedArtifact['domain']) || 'work',
+        summary: r.summary || undefined,
         filePath: r.file_path || undefined,
         htmlContent: r.html_content || undefined,
         textContent: r.text_content || undefined,

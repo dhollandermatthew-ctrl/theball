@@ -256,8 +256,11 @@ export const savedArtifacts = sqliteTable("saved_artifacts", {
   id: text("id").primaryKey(),
   url: text("url"), // Optional — link back to Claude to edit; upsert key for create_artifact MCP
   title: text("title").notNull(),
-  description: text("description").notNull().default(""),
+  description: text("description").notNull().default(""), // Long-form, for search/RAG
+  summary: text("summary"), // Short (<=120 chars) card subtitle
   tags: text("tags").notNull().default("[]"), // JSON array of strings
+  type: text("type"), // understand|breakdown|handoff|prep|overview|decision|reference|other
+  domain: text("domain").default("work"), // work | personal
   filePath: text("file_path"), // Absolute path on disk: ~/Documents/The Ball/Artifacts/
   htmlContent: text("html_content"), // Legacy: HTML stored in DB (prefer filePath going forward)
   textContent: text("text_content"), // Stripped plain text for search/RAG

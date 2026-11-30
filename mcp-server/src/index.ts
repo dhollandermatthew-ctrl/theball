@@ -343,13 +343,24 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
     {
       name: 'create_artifact',
       description:
-        "Save a new artifact to The Ball. If a row with the same url already exists it is updated in place (upsert). Store the URL so the artifact can be opened in Claude later. The meta field carries structured metadata written by /understand.",
+        "Save a new artifact to The Ball. If a row with the same url already exists it is updated in place (upsert). Store the URL so the artifact can be opened in Claude later. The meta field carries structured metadata written by /understand.\n\nTITLE GRAMMAR (enforced): titles are 'Topic — Qualifier'. Never put the type in the title. Do NOT write '[Breakdown] Evals', 'Ref [MCPs] Understanding MCPs' or 'Foo — Decision Walkthrough'; write 'Evals', 'MCPs — PM Mental Model', 'Foo'. Leading [brackets] and leading type words are stripped automatically and reported back in `notes`.",
       inputSchema: {
         type: 'object',
-        required: ['title', 'description'],
+        required: ['title', 'description', 'type'],
         properties: {
-          title: { type: 'string' },
-          description: { type: 'string' },
+          title: { type: 'string', description: "'Topic — Qualifier'. Topic is 1-4 words. No type prefix, no [brackets]. Under 70 chars." },
+          type: {
+            type: 'string',
+            enum: ['understand', 'breakdown', 'handoff', 'prep', 'overview', 'decision', 'reference', 'other'],
+            description: 'The shape of the artifact. Required. Use "other" only when none genuinely fit.',
+          },
+          domain: {
+            type: 'string',
+            enum: ['work', 'personal'],
+            description: 'Orthogonal to type — a decision can be work or personal. Defaults to work.',
+          },
+          summary: { type: 'string', description: 'Max 120 chars. One line shown on the library card. Longer prose goes in description.' },
+          description: { type: 'string', description: 'Long-form. Used for search and RAG, not shown on the card.' },
           url: { type: 'string', description: 'claude.ai artifact URL — used as the upsert key' },
           fileName: { type: 'string', description: 'Suggested filename (e.g. "rezolve-overview.html")' },
           htmlContent: { type: 'string', description: 'Full HTML content of the artifact — saved to ~/Documents/The Ball/Artifacts/ on disk (not stored in DB)' },
@@ -383,8 +394,14 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
         required: ['id'],
         properties: {
           id: { type: 'string', description: 'Artifact id' },
-          title: { type: 'string' },
-          description: { type: 'string' },
+          title: { type: 'string', description: "'Topic — Qualifier'. No type prefix, no [brackets]." },
+          type: {
+            type: 'string',
+            enum: ['understand', 'breakdown', 'handoff', 'prep', 'overview', 'decision', 'reference', 'other'],
+          },
+          domain: { type: 'string', enum: ['work', 'personal'] },
+          summary: { type: 'string', description: 'Max 120 chars — the card line.' },
+          description: { type: 'string', description: 'Long-form, for search/RAG.' },
           url: { type: 'string' },
           fileName: { type: 'string' },
           htmlContent: { type: 'string', description: 'Updated HTML content — overwrites the file on disk' },
@@ -850,7 +867,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 
         const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
         const rows = await db.execute({
-          sql: `SELECT id, url, title, description, tags, file_name, meta, createdAt, updatedAt FROM saved_artifacts ${where} ORDER BY createdAt DESC LIMIT ?`,
+          sql: `SELECT id, url, title, description, summary, tags, type, domain, file_name, meta, createdAt, updatedAt FROM saved_artifacts ${where} ORDER BY createdAt DESC LIMIT ?`,
           args: [...params, limit],
         });
 
@@ -858,8 +875,11 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           id: r.id,
           url: r.url,
           title: r.title,
+          summary: r.summary,
           description: r.description,
           tags: r.tags ? JSON.parse(r.tags) : [],
+          type: r.type,
+          domain: r.domain,
           fileName: r.file_name,
           meta: r.meta ? JSON.parse(r.meta) : undefined,
           createdAt: r.createdAt,
@@ -899,7 +919,14 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 
       // ── create_artifact ─────────────────────────
       case 'create_artifact': {
-        const { title, description = '', url, fileName, htmlContent, tags = [], meta } = args as any;
+        const { title: rawTitle, description = '', summary, url, fileName, htmlContent, tags = [], meta } = args as any;
+        let { type, domain } = args as any;
+
+        const { title, notes } = normalizeArtifactTitle(rawTitle);
+        // meta.type is the legacy home for this; accept it so older callers still work.
+        type = validateType(type ?? meta?.type);
+        domain = validateDomain(domain) ?? 'work';
+        const cleanSummary = validateSummary(summary);
 
         // Upsert-by-url: if a row already has this url, update it instead
         if (url) {
@@ -918,10 +945,10 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
             }
 
             await db.execute({
-              sql: `UPDATE saved_artifacts SET title=?, description=?, tags=?, file_name=?, file_path=?, meta=?, updatedAt=? WHERE id=?`,
-              args: [title, description, JSON.stringify(tags), fileName ?? null, filePath ?? null, meta ? JSON.stringify(meta) : null, now, existingId],
+              sql: `UPDATE saved_artifacts SET title=?, description=?, summary=?, tags=?, type=?, domain=?, file_name=?, file_path=?, meta=?, updatedAt=? WHERE id=?`,
+              args: [title, description, cleanSummary ?? null, JSON.stringify(tags), type ?? null, domain, fileName ?? null, filePath ?? null, meta ? JSON.stringify(meta) : null, now, existingId],
             });
-            return text(JSON.stringify({ id: existingId, action: 'updated', filePath: filePath ?? null }));
+            return text(JSON.stringify({ id: existingId, action: 'updated', title, filePath: filePath ?? null, notes }));
           }
         }
 
@@ -935,11 +962,11 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         }
 
         await db.execute({
-          sql: `INSERT INTO saved_artifacts (id, url, title, description, tags, file_name, file_path, meta, createdAt, updatedAt) VALUES (?,?,?,?,?,?,?,?,?,?)`,
-          args: [id, url ?? null, title, description, JSON.stringify(tags), fileName ?? null, filePath, meta ? JSON.stringify(meta) : null, now, now],
+          sql: `INSERT INTO saved_artifacts (id, url, title, description, summary, tags, type, domain, file_name, file_path, meta, createdAt, updatedAt) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+          args: [id, url ?? null, title, description, cleanSummary ?? null, JSON.stringify(tags), type ?? null, domain, fileName ?? null, filePath, meta ? JSON.stringify(meta) : null, now, now],
         });
 
-        return text(JSON.stringify({ id, action: 'created', filePath }));
+        return text(JSON.stringify({ id, action: 'created', title, filePath, notes }));
       }
 
       // ── update_artifact ─────────────────────────
@@ -950,7 +977,15 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         const fields: string[] = [];
         const params: any[] = [];
 
-        if (updates.title !== undefined) { fields.push('title=?'); params.push(updates.title); }
+        const notes: string[] = [];
+        if (updates.title !== undefined) {
+          const n = normalizeArtifactTitle(updates.title);
+          notes.push(...n.notes);
+          fields.push('title=?'); params.push(n.title);
+        }
+        if (updates.type !== undefined) { fields.push('type=?'); params.push(validateType(updates.type) ?? null); }
+        if (updates.domain !== undefined) { fields.push('domain=?'); params.push(validateDomain(updates.domain) ?? 'work'); }
+        if (updates.summary !== undefined) { fields.push('summary=?'); params.push(validateSummary(updates.summary) ?? null); }
         if (updates.description !== undefined) { fields.push('description=?'); params.push(updates.description); }
         if (updates.url !== undefined) { fields.push('url=?'); params.push(updates.url); }
         if (updates.fileName !== undefined) { fields.push('file_name=?'); params.push(updates.fileName); }
@@ -982,7 +1017,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           args: params,
         });
 
-        return text(JSON.stringify({ id, action: 'updated', filePath: filePath ?? null, fields: fields.filter(f => !f.startsWith('updatedAt') && !f.startsWith('version')) }));
+        return text(JSON.stringify({ id, action: 'updated', filePath: filePath ?? null, notes, fields: fields.filter(f => !f.startsWith('updatedAt') && !f.startsWith('version')) }));
       }
 
       default:
@@ -999,6 +1034,99 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 // ─────────────────────────────────────────────
 // HELPERS
 // ─────────────────────────────────────────────
+const ARTIFACT_TYPES = [
+  'understand', 'breakdown', 'handoff', 'prep',
+  'overview', 'decision', 'reference', 'other',
+] as const;
+
+const ARTIFACT_DOMAINS = ['work', 'personal'] as const;
+
+// Type words that used to get hand-prefixed into titles. The type field owns this
+// now, so a title carrying one is a duplicate — strip it rather than render it twice.
+const TITLE_TYPE_PREFIXES = [
+  'ref', 'reference', 'understand', 'understanding', 'breakdown', 'break down',
+  'handoff', 'hand-off', 'prep', 'meeting prep', 'overview', 'decision',
+  'walkthrough', 'talk track',
+];
+
+/**
+ * Enforce the title grammar: "Topic — Qualifier", with no type prefix.
+ * Strips leading [Brackets] and leading type words, normalises the separator.
+ * Returns the cleaned title plus any notes to report back to the caller.
+ */
+function normalizeArtifactTitle(raw: string): { title: string; notes: string[] } {
+  const notes: string[] = [];
+  let t = raw.trim();
+
+  // "Ref [MCPs] Understanding MCPs" has both a bare prefix and a bracket, so a
+  // single pass of either leaves the other behind. Alternate until stable.
+  for (let pass = 0; pass < 6; pass++) {
+    const before = t;
+
+    // Leading [Bracketed] segment: holds either a type ("[Breakdown] Evals") or
+    // the topic itself ("[Meridian vs Retail] - Team Comparison"). Strip the
+    // first, unwrap the second — stripping a topic bracket deletes the subject.
+    const bracket = t.match(/^\[([^\]]*)\]/);
+    if (bracket) {
+      const inner = bracket[1].trim();
+      const rest = t.replace(/^\[[^\]]*\]\s*/, '').replace(/^[\s:—–-]+/, '').trim();
+      if (TITLE_TYPE_PREFIXES.includes(inner.toLowerCase())) {
+        t = rest;
+        notes.push(`Removed "[${inner}]" — type belongs in the type field.`);
+      } else {
+        t = rest ? `${inner} — ${rest}` : inner;
+        notes.push(`Unwrapped "[${inner}]" — kept as the topic.`);
+      }
+    }
+
+    // Leading bare type word ("Ref Foo", "Handoff Foo").
+    for (const p of TITLE_TYPE_PREFIXES) {
+      const re = new RegExp(`^${p}\\b[\\s:—–-]*`, 'i');
+      if (re.test(t)) {
+        t = t.replace(re, '').trim();
+        notes.push(`Removed leading "${p}" — type belongs in the type field.`);
+        break;
+      }
+    }
+
+    if (t === before) break;
+  }
+
+  // Strip leading separators left behind, and normalise dashes to an em dash.
+  t = t.replace(/^[\s:—–-]+/, '').trim();
+  t = t.replace(/\s+[-–]\s+/g, ' — ');
+
+  if (t.length > 70) notes.push(`Title is ${t.length} chars — aim for under 70.`);
+  if (!t) throw new Error(`Title "${raw}" is empty once the type prefix is removed.`);
+
+  return { title: t, notes };
+}
+
+function validateType(type: unknown): string | undefined {
+  if (type === undefined || type === null || type === '') return undefined;
+  const t = String(type).toLowerCase().trim();
+  if ((ARTIFACT_TYPES as readonly string[]).includes(t)) return t;
+  throw new Error(
+    `Invalid type "${type}". Must be one of: ${ARTIFACT_TYPES.join(', ')}.`
+  );
+}
+
+function validateDomain(domain: unknown): string | undefined {
+  if (domain === undefined || domain === null || domain === '') return undefined;
+  const d = String(domain).toLowerCase().trim();
+  if ((ARTIFACT_DOMAINS as readonly string[]).includes(d)) return d;
+  throw new Error(`Invalid domain "${domain}". Must be one of: ${ARTIFACT_DOMAINS.join(', ')}.`);
+}
+
+function validateSummary(summary: unknown): string | undefined {
+  if (summary === undefined || summary === null || summary === '') return undefined;
+  const s = String(summary).trim();
+  if (s.length > 120) {
+    throw new Error(`Summary is ${s.length} chars; max 120. Put the long version in description.`);
+  }
+  return s;
+}
+
 function saveArtifactToDisk(id: string, fileName: string | undefined, htmlContent: string): string {
   const home = process.env.HOME || '';
   const dir = join(home, 'Documents', 'The Ball', 'Artifacts');
@@ -1032,6 +1160,11 @@ function extractVariables(prompt: string): string[] {
 async function ensureSchema() {
   try { await db.execute("ALTER TABLE product_knowledge ADD COLUMN editableContent TEXT"); } catch (_) {}
   try { await db.execute("ALTER TABLE product_knowledge ADD COLUMN collection TEXT"); } catch (_) {}
+  // The MCP writes artifacts without the app necessarily having run, so it owns these too.
+  try { await db.execute("ALTER TABLE saved_artifacts ADD COLUMN file_path TEXT"); } catch (_) {}
+  try { await db.execute("ALTER TABLE saved_artifacts ADD COLUMN type TEXT"); } catch (_) {}
+  try { await db.execute("ALTER TABLE saved_artifacts ADD COLUMN domain TEXT DEFAULT 'work'"); } catch (_) {}
+  try { await db.execute("ALTER TABLE saved_artifacts ADD COLUMN summary TEXT"); } catch (_) {}
 }
 await ensureSchema();
 
