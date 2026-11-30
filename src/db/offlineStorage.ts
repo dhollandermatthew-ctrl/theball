@@ -6,7 +6,6 @@ import type {
   OneOnOneItem,
   OneOnOnePerson,
   Goal,
-  MeetingSpace,
   HealthData,
   ProductKnowledgeItem,
   KnowledgeCommand,
@@ -19,7 +18,6 @@ const STORAGE_KEYS = {
   PEOPLE: 'theball-offline-people',
   ONEONONES: 'theball-offline-oneonones',
   GOALS: 'theball-offline-goals',
-  MEETINGS: 'theball-offline-meetings',
   HEALTH: 'theball-offline-health',
   KNOWLEDGE: 'theball-offline-knowledge',
   TRANSCRIPTS: 'theball-offline-transcripts',
@@ -35,7 +33,6 @@ export interface OfflineData {
   people: OneOnOnePerson[];
   oneOnOnes: Record<string, OneOnOneItem[]>;
   goals: Goal[];
-  meetingSpaces: MeetingSpace[];
   healthData: HealthData;
   productKnowledge: ProductKnowledgeItem[];
   knowledgeCommands: KnowledgeCommand[];
@@ -58,9 +55,6 @@ export function backupToLocalStorage(data: Partial<OfflineData>) {
     }
     if (data.goals !== undefined) {
       localStorage.setItem(STORAGE_KEYS.GOALS, JSON.stringify(data.goals));
-    }
-    if (data.meetingSpaces !== undefined) {
-      localStorage.setItem(STORAGE_KEYS.MEETINGS, JSON.stringify(data.meetingSpaces));
     }
     if (data.healthData !== undefined) {
       localStorage.setItem(STORAGE_KEYS.HEALTH, JSON.stringify(data.healthData));
@@ -90,7 +84,6 @@ export function loadFromLocalStorage(): OfflineData | null {
     const people = localStorage.getItem(STORAGE_KEYS.PEOPLE);
     const oneOnOnes = localStorage.getItem(STORAGE_KEYS.ONEONONES);
     const goals = localStorage.getItem(STORAGE_KEYS.GOALS);
-    const meetings = localStorage.getItem(STORAGE_KEYS.MEETINGS);
     const health = localStorage.getItem(STORAGE_KEYS.HEALTH);
     const knowledge = localStorage.getItem(STORAGE_KEYS.KNOWLEDGE);
     const commands = localStorage.getItem(STORAGE_KEYS.COMMANDS);
@@ -98,7 +91,7 @@ export function loadFromLocalStorage(): OfflineData | null {
     const lastSync = localStorage.getItem(STORAGE_KEYS.LAST_SYNC);
 
     // If no data exists, return null
-    if (!tasks && !people && !goals && !meetings) {
+    if (!tasks && !people && !goals) {
       return null;
     }
 
@@ -107,7 +100,6 @@ export function loadFromLocalStorage(): OfflineData | null {
       people: people ? JSON.parse(people) : [],
       oneOnOnes: oneOnOnes ? JSON.parse(oneOnOnes) : {},
       goals: goals ? JSON.parse(goals) : [],
-      meetingSpaces: meetings ? JSON.parse(meetings) : [],
       healthData: health ? JSON.parse(health) : { bloodWorkRecords: [], workoutRecords: [] },
       productKnowledge: knowledge ? JSON.parse(knowledge) : [],
       knowledgeCommands: commands ? JSON.parse(commands) : [],

@@ -137,24 +137,6 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
       },
     },
     {
-      name: 'get_meetings',
-      description:
-        "Get meeting records from Matthew's meeting spaces (e.g. team standups, 1:1s, architecture reviews). Includes AI-generated insights.",
-      inputSchema: {
-        type: 'object',
-        properties: {
-          space_name: {
-            type: 'string',
-            description: 'Filter by meeting space name (partial match)',
-          },
-          limit: {
-            type: 'number',
-            description: 'Max results (default 20)',
-          },
-        },
-      },
-    },
-    {
       name: 'search_knowledge',
       description:
         "Search Matthew's personal knowledge base — notes, articles, documents he's saved across collections like AI, Leadership, Tools, etc.",
@@ -552,28 +534,6 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         return text(JSON.stringify(parsed, null, 2));
       }
 
-      // ── get_meetings ──────────────────────────
-      case 'get_meetings': {
-        const params: (string | number)[] = [];
-        let sql = `SELECT mr.id, mr.title, mr.date, mr.insight,
-                          ms.name AS space_name, ms.category AS space_category
-                   FROM meeting_records mr
-                   JOIN meeting_spaces ms ON mr.spaceId = ms.id`;
-        if (args?.space_name) {
-          sql += ` WHERE ms.name LIKE ?`;
-          params.push(`%${args.space_name}%`);
-        }
-        sql += ` ORDER BY mr.date DESC LIMIT ?`;
-        params.push((args?.limit as number) ?? 20);
-
-        const result = await db.execute({ sql, args: params });
-        const rows = result.rows.map((r) => {
-          const row = r as Record<string, unknown>;
-          return { ...row, insight: tryParse(row.insight as string) };
-        });
-        return text(JSON.stringify(rows, null, 2));
-      }
-
       // ── search_knowledge ──────────────────────
       case 'search_knowledge': {
         const conditions: string[] = [];
@@ -639,20 +599,12 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           taskParams.push(cat);
         }
 
-        const [tasks, meetings, focus] = await Promise.all([
+        const [tasks, focus] = await Promise.all([
           db.execute({
             sql: `SELECT id, title, status, priority, category, date, starredDate, starredRank
                   FROM tasks WHERE ${taskConditions.join(' AND ')}
                   ORDER BY date ASC, priority ASC`,
             args: taskParams,
-          }),
-          db.execute({
-            sql: `SELECT mr.title, mr.date, ms.name AS space_name
-                  FROM meeting_records mr
-                  JOIN meeting_spaces ms ON mr.spaceId = ms.id
-                  WHERE mr.date >= ? AND mr.date <= ?
-                  ORDER BY mr.date ASC`,
-            args: [from, to],
           }),
           db.execute({
             sql: `SELECT title, status, priority, starredDate, starredRank
@@ -675,7 +627,6 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           },
           daily_focus: focus.rows,
           tasks: taskRows,
-          meetings: meetings.rows,
         }, null, 2));
       }
 

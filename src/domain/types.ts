@@ -90,59 +90,6 @@
   }
 
   // --------------------------------------------------
-  // MEETINGS (SINGLE SOURCE OF TRUTH)
-  // --------------------------------------------------
-
-  export interface MeetingInsight {
-    summary: string;
-    /**
-     * Unique human participants detected in the transcript.
-     * Optional for backward compatibility with existing records.
-     */
-    participants?: string[];
-    keyLearnings: string[];
-    
-    // Normal call fields
-    followUps?: string[];
-    openQuestions?: string[];
-    
-    // Discovery call fields
-    featureRequests?: string[];
-    problemSignals?: string[];
-  }
-
-  export interface MeetingRecord {
-    id: string;
-    title: string;
-    date: string;
-    transcript: string;
-    notes?: string;
-    meetingType?: "normal" | "discovery"; // Optional for backwards compatibility
-    insight?: MeetingInsight;
-    createdAt: string;
-  }
-
-  export interface MeetingSpace {
-    id: string;
-    name: string;
-    description: string;
-    category: "tech" | "architecture" | "leadership" | "client";
-    color: string;
-    sortOrder?: number;
-    records: MeetingRecord[];
-    spaceNotes?: SpaceNotePage[];
-
-  }
-
-  export interface SpaceNotePage {
-    id: string;
-    title: string;
-    content: string;
-    createdAt: string;
-    updatedAt: string;
-  }
-
-  // --------------------------------------------------
   // HEALTH
   // --------------------------------------------------
 

@@ -1,7 +1,7 @@
   // FILE: src/domain/state.ts
   import { create } from "zustand";
   import { immer } from "zustand/middleware/immer";
-  import type { Goal, MeetingSpace, HealthData, MeetingRecord, SpaceNotePage, BloodWorkRecord, WorkoutRecord, PersonalProfile, ProductKnowledgeItem, KnowledgeCommand, TranscriptRecord, SpeakerUtterance, UserCollection, SavedArtifact, StakeholderProfile, TalkTrack, Signal, SlackChannelConfig } from "./types";
+  import type { Goal, HealthData, BloodWorkRecord, WorkoutRecord, PersonalProfile, ProductKnowledgeItem, KnowledgeCommand, TranscriptRecord, SpeakerUtterance, UserCollection, SavedArtifact, StakeholderProfile, TalkTrack, Signal, SlackChannelConfig } from "./types";
 
   import { enqueue, triggerSync } from "@/db/sync";
   import { db, client } from "@/db/client";
@@ -13,9 +13,6 @@
     oneOnOnes as oneOnOneTable,
     oneOnOnePeople as oneOnOnePeopleTable,
     goals as goalsTable,
-    meetingSpaces as meetingSpacesTable,
-    meetingRecords as meetingRecordsTable,
-    spaceNotes as spaceNotesTable,
     healthBloodwork as healthBloodworkTable,
     healthWorkouts as healthWorkoutsTable,
     healthProfile as healthProfileTable,
@@ -106,7 +103,6 @@ export interface AppState {
   people: OneOnOnePerson[];
   oneOnOnes: Record<string, OneOnOneItem[]>;
   goals: Goal[];
-  meetingSpaces: MeetingSpace[];
   healthData: HealthData;
   productKnowledge: ProductKnowledgeItem[];
   knowledgeCommands: KnowledgeCommand[];
@@ -151,18 +147,6 @@ export interface AppState {
     addOneOnOneItem: (item: OneOnOneItem) => void;
     updateOneOnOneItem: (id: string, updates: Partial<OneOnOneItem>) => void;
     deleteOneOnOneItem: (id: string) => void;
-
-    // Meetings
-    addMeetingSpace: (space: MeetingSpace) => void;
-    updateMeetingSpace: (id: string, updates: Partial<MeetingSpace>) => void;
-    deleteMeetingSpace: (id: string) => void;
-    reorderMeetingSpaces: (spaces: MeetingSpace[]) => void;
-    addMeetingRecord: (spaceId: string, record: MeetingRecord) => void;
-    updateMeetingRecord: (spaceId: string, recordId: string, updates: Partial<MeetingRecord>) => void;
-    deleteMeetingRecord: (spaceId: string, recordId: string) => void;
-    addSpaceNote: (spaceId: string, note: SpaceNotePage) => void;
-    updateSpaceNote: (spaceId: string, noteId: string, updates: Partial<SpaceNotePage>) => void;
-    deleteSpaceNote: (spaceId: string, noteId: string) => void;
 
     // Health
     addBloodwork: (record: BloodWorkRecord) => void;
@@ -237,7 +221,6 @@ export const defaultState: Pick<
   | "people"
   | "oneOnOnes"
   | "goals"
-  | "meetingSpaces"
   | "healthData"
   | "productKnowledge"
   | "knowledgeCommands"
@@ -258,7 +241,6 @@ export const defaultState: Pick<
   people: [],
   oneOnOnes: {},
   goals: [],
-  meetingSpaces: [],
   healthData: {
     bloodWorkRecords: [],
     workoutRecords: [],
@@ -732,192 +714,6 @@ loadGoals: (goals) =>
             type: "delete",
             table: "oneOnOnes",
             id,
-          });
-        }),
-
-      // ---------------------- MEETINGS ----------------------
-      addMeetingSpace: (space) =>
-        set((state) => {
-          const maxOrder = state.meetingSpaces.length > 0
-            ? Math.max(...state.meetingSpaces.map((s) => s.sortOrder ?? 0))
-            : -1;
-          
-          const spaceWithOrder = { ...space, sortOrder: maxOrder + 1 };
-          state.meetingSpaces.push(spaceWithOrder);
-
-          enqueue({
-            type: "insert",
-            table: "meetingSpaces",
-            data: {
-              id: spaceWithOrder.id,
-              name: spaceWithOrder.name,
-              description: spaceWithOrder.description,
-              category: spaceWithOrder.category,
-              color: spaceWithOrder.color,
-              sortOrder: spaceWithOrder.sortOrder,
-              createdAt: spaceWithOrder.id, // Using id as createdAt placeholder
-            },
-          });
-        }),
-
-      updateMeetingSpace: (id, updates) =>
-        set((state) => {
-          const space = state.meetingSpaces.find((s) => s.id === id);
-          if (!space) return;
-
-          Object.assign(space, updates);
-
-          enqueue({
-            type: "update",
-            table: "meetingSpaces",
-            id,
-            data: updates,
-          });
-        }),
-
-      deleteMeetingSpace: (id) =>
-        set((state) => {
-          state.meetingSpaces = state.meetingSpaces.filter((s) => s.id !== id);
-
-          enqueue({
-            type: "delete",
-            table: "meetingSpaces",
-            id,
-          });
-        }),
-
-      reorderMeetingSpaces: (spaces) =>
-        set((state) => {
-          // Assign sortOrder based on array position
-          const reordered = spaces.map((space, index) => ({
-            ...space,
-            sortOrder: index,
-          }));
-          
-          state.meetingSpaces = reordered;
-
-          // Persist sortOrder changes to Turso
-          reordered.forEach((space) => {
-            enqueue({
-              type: "update",
-              table: "meetingSpaces",
-              id: space.id,
-              data: { sortOrder: space.sortOrder },
-            });
-          });
-        }),
-
-      addMeetingRecord: (spaceId, record) =>
-        set((state) => {
-          const space = state.meetingSpaces.find((s) => s.id === spaceId);
-          if (!space) return;
-
-          space.records = space.records || [];
-          space.records.push(record);
-
-          enqueue({
-            type: "insert",
-            table: "meetingRecords",
-            data: {
-              id: record.id,
-              spaceId,
-              title: record.title,
-              date: record.date,
-              transcript: record.transcript,
-              notes: record.notes || null,
-              meetingType: record.meetingType || null,
-              insight: record.insight ? JSON.stringify(record.insight) : null,
-              createdAt: record.createdAt,
-            },
-          });
-        }),
-
-      updateMeetingRecord: (spaceId, recordId, updates) =>
-        set((state) => {
-          const space = state.meetingSpaces.find((s) => s.id === spaceId);
-          if (!space) return;
-
-          const record = space.records?.find((r) => r.id === recordId);
-          if (!record) return;
-
-          Object.assign(record, updates);
-
-          enqueue({
-            type: "update",
-            table: "meetingRecords",
-            id: recordId,
-            data: {
-              ...updates,
-              insight: updates.insight ? JSON.stringify(updates.insight) : undefined,
-            },
-          });
-        }),
-
-      deleteMeetingRecord: (spaceId, recordId) =>
-        set((state) => {
-          const space = state.meetingSpaces.find((s) => s.id === spaceId);
-          if (!space) return;
-
-          space.records = space.records?.filter((r) => r.id !== recordId) || [];
-
-          enqueue({
-            type: "delete",
-            table: "meetingRecords",
-            id: recordId,
-          });
-        }),
-
-      addSpaceNote: (spaceId, note) =>
-        set((state) => {
-          const space = state.meetingSpaces.find((s) => s.id === spaceId);
-          if (!space) return;
-
-          space.spaceNotes = space.spaceNotes || [];
-          space.spaceNotes.push(note);
-
-          enqueue({
-            type: "insert",
-            table: "spaceNotes",
-            data: {
-              id: note.id,
-              spaceId,
-              title: note.title,
-              content: note.content,
-              createdAt: note.createdAt,
-              updatedAt: note.updatedAt,
-            },
-          });
-        }),
-
-      updateSpaceNote: (spaceId, noteId, updates) =>
-        set((state) => {
-          const space = state.meetingSpaces.find((s) => s.id === spaceId);
-          if (!space) return;
-
-          const note = space.spaceNotes?.find((n) => n.id === noteId);
-          if (!note) return;
-
-          Object.assign(note, updates);
-
-          enqueue({
-            type: "update",
-            table: "spaceNotes",
-            id: noteId,
-            data: updates,
-          });
-        }),
-
-      deleteSpaceNote: (spaceId, noteId) =>
-        set((state) => {
-          const space = state.meetingSpaces.find((s) => s.id === spaceId);
-          if (!space) return;
-
-          space.spaceNotes = space.spaceNotes?.filter((n) => n.id !== noteId) || [];
-
-          enqueue({
-            type: "delete",
-            table: "spaceNotes",
-            id: noteId,
           });
         }),
 
@@ -1525,7 +1321,6 @@ loadGoals: (goals) =>
         state.people = offlineData.people;
         state.oneOnOnes = offlineData.oneOnOnes;
         state.goals = offlineData.goals;
-        state.meetingSpaces = offlineData.meetingSpaces;
         state.healthData = offlineData.healthData;
         state.productKnowledge = offlineData.productKnowledge;
         state.knowledgeCommands = offlineData.knowledgeCommands ?? [];
@@ -1665,9 +1460,6 @@ loadGoals: (goals) =>
         oneOnOneRows,
         peopleRows,
         goalRows,
-        meetingSpaceRows,
-        meetingRecordRows,
-        spaceNoteRows,
         bloodworkRows,
         workoutRows,
         profileRows,
@@ -1683,9 +1475,6 @@ loadGoals: (goals) =>
         db.select().from(oneOnOneTable),
         db.select().from(oneOnOnePeopleTable),
         db.select().from(goalsTable),
-        db.select().from(meetingSpacesTable),
-        db.select().from(meetingRecordsTable),
-        db.select().from(spaceNotesTable),
         db.select().from(healthBloodworkTable),
         db.select().from(healthWorkoutsTable),
         db.select().from(healthProfileTable),
@@ -1706,61 +1495,6 @@ loadGoals: (goals) =>
       for (const row of oneOnOneRows) {
         const item = row as unknown as OneOnOneItem;
         (grouped[item.personId] ??= []).push(item);
-      }
-
-      // Build meeting spaces with their records and notes
-      const meetingSpaces: MeetingSpace[] = meetingSpaceRows.map((spaceRow: any) => {
-        const records = meetingRecordRows
-          .filter((r: any) => r.spaceId === spaceRow.id)
-          .map((r: any) => ({
-            id: r.id,
-            title: r.title,
-            date: r.date,
-            transcript: r.transcript,
-            notes: r.notes || undefined,
-            meetingType: r.meetingType as "normal" | "discovery" | undefined,
-            insight: r.insight ? JSON.parse(r.insight) : undefined,
-            createdAt: r.createdAt,
-          }));
-
-        const notes = spaceNoteRows
-          .filter((n: any) => n.spaceId === spaceRow.id)
-          .map((n: any) => ({
-            id: n.id,
-            title: n.title,
-            content: n.content,
-            createdAt: n.createdAt,
-            updatedAt: n.updatedAt,
-          }));
-
-        return {
-          id: spaceRow.id,
-          name: spaceRow.name,
-          description: spaceRow.description,
-          category: spaceRow.category as "tech" | "architecture" | "leadership" | "client",
-          color: spaceRow.color,
-          sortOrder: spaceRow.sortOrder ?? 0,
-          records,
-          spaceNotes: notes,
-        };
-      });
-
-      // Sort meeting spaces by sortOrder (nulls last)
-      meetingSpaces.sort((a, b) => (a.sortOrder ?? 999) - (b.sortOrder ?? 999));
-
-      // Auto-assign sortOrder if any spaces are missing it (one-time fix)
-      const needsSortOrder = meetingSpaces.some((s) => s.sortOrder == null);
-      if (needsSortOrder) {
-        console.log('[Init] Auto-assigning sortOrder to meeting spaces...');
-        for (let i = 0; i < meetingSpaces.length; i++) {
-          if (meetingSpaces[i].sortOrder == null) {
-            meetingSpaces[i].sortOrder = i;
-            // Update in database
-            await db.update(meetingSpacesTable)
-              .set({ sortOrder: i })
-              .where(eq(meetingSpacesTable.id, meetingSpaces[i].id));
-          }
-        }
       }
 
       // Build health data
@@ -1956,7 +1690,6 @@ loadGoals: (goals) =>
           (a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)
         );
         s.oneOnOnes = grouped;
-        s.meetingSpaces = meetingSpaces;
         s.healthData = healthData;
         s.productKnowledge = finalProductKnowledge;
         s.knowledgeCommands = knowledgeCommandRecords;
@@ -2028,7 +1761,6 @@ loadGoals: (goals) =>
         people: currentState.people,
         oneOnOnes: currentState.oneOnOnes,
         goals: currentState.goals,
-        meetingSpaces: currentState.meetingSpaces,
         healthData: currentState.healthData,
         productKnowledge: currentState.productKnowledge,
         knowledgeCommands: currentState.knowledgeCommands,
@@ -2179,9 +1911,6 @@ export async function refreshFromTurso(): Promise<void> {
       oneOnOneRows,
       peopleRows,
       goalRows,
-      meetingSpaceRows,
-      meetingRecordRows,
-      spaceNoteRows,
       bloodworkRows,
       workoutRows,
       profileRows,
@@ -2196,9 +1925,6 @@ export async function refreshFromTurso(): Promise<void> {
       db.select().from(oneOnOneTable),
       db.select().from(oneOnOnePeopleTable),
       db.select().from(goalsTable),
-      db.select().from(meetingSpacesTable),
-      db.select().from(meetingRecordsTable),
-      db.select().from(spaceNotesTable),
       db.select().from(healthBloodworkTable),
       db.select().from(healthWorkoutsTable),
       db.select().from(healthProfileTable),
@@ -2216,37 +1942,6 @@ export async function refreshFromTurso(): Promise<void> {
       (grouped[item.personId] ??= []).push(item);
     }
 
-    const meetingSpaces: MeetingSpace[] = meetingSpaceRows.map((spaceRow: any) => ({
-      id: spaceRow.id,
-      name: spaceRow.name,
-      description: spaceRow.description,
-      category: spaceRow.category as "tech" | "architecture" | "leadership" | "client",
-      color: spaceRow.color,
-      sortOrder: spaceRow.sortOrder ?? 0,
-      records: meetingRecordRows
-        .filter((r: any) => r.spaceId === spaceRow.id)
-        .map((r: any) => ({
-          id: r.id,
-          title: r.title,
-          date: r.date,
-          transcript: r.transcript,
-          notes: r.notes || undefined,
-          meetingType: r.meetingType as "normal" | "discovery" | undefined,
-          insight: r.insight ? JSON.parse(r.insight) : undefined,
-          createdAt: r.createdAt,
-        })),
-      spaceNotes: spaceNoteRows
-        .filter((n: any) => n.spaceId === spaceRow.id)
-        .map((n: any) => ({
-          id: n.id,
-          title: n.title,
-          content: n.content,
-          createdAt: n.createdAt,
-          updatedAt: n.updatedAt,
-        })),
-    }));
-    meetingSpaces.sort((a, b) => (a.sortOrder ?? 999) - (b.sortOrder ?? 999));
-
     useAppStore.setState((s) => {
       s.tasks = taskRows.map((r: any) => ({
         ...r,
@@ -2256,7 +1951,6 @@ export async function refreshFromTurso(): Promise<void> {
       s.goals = (goalRows as Goal[]).sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0));
       s.people = (peopleRows as OneOnOnePerson[]).sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
       s.oneOnOnes = grouped;
-      s.meetingSpaces = meetingSpaces;
       s.healthData = {
         bloodWorkRecords: bloodworkRows.map((r: any) => ({
           id: r.id, date: r.date, labName: r.labName || undefined,

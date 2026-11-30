@@ -7,7 +7,6 @@ import { Board } from "./components/Board";
 import { Sidebar } from "./components/Sidebar";
 import { OneOnOneTaskView } from "./components/OneOnOneTaskView";
 import { SearchModal } from "./components/SearchModal";
-import { MeetingHub } from "./components/MeetingHub";
 import { HealthView } from "./components/HealthView";
 import { KnowledgeView } from "./components/KnowledgeView";
 import { TranscriptsView } from "./components/TranscriptsView";
@@ -17,14 +16,13 @@ import { AITaskEntryModal } from "./components/AITaskEntryModal";
 
 import { generateId, getRandomColor } from "./domain/utils";
 import { ExtractedTask } from "./domain/ai/taskExtraction";
-import { MeetingSpace, Task } from "@/domain/types";
+import { Task } from "@/domain/types";
 import { useAppStore, initializeAppState, refreshFromTurso } from "./domain/state";
 
 function App() {
   const {
     tasks,
     people,
-    meetingSpaces,
 
     addTask,
     updateTask,
@@ -267,8 +265,6 @@ function App() {
             highlightTaskId={highlightTaskId}
             onHighlightDone={() => setHighlightTaskId(null)}
           />
-        ) : currentView === "meetings" ? (
-          <MeetingHub />
         ) : currentView === "health" ? (
           <HealthView />
         ) : currentView === "product-knowledge" ? (

@@ -91,40 +91,6 @@ export const goals = sqliteTable("goals", {
 });
 
 // -----------------------------------------------------
-// MEETINGS TABLES
-// -----------------------------------------------------
-export const meetingSpaces = sqliteTable("meeting_spaces", {
-  id: text("id").primaryKey(),
-  name: text("name").notNull(),
-  description: text("description").notNull(),
-  category: text("category").notNull(), // tech|architecture|leadership|client
-  color: text("color").notNull(),
-  sortOrder: integer("sortOrder"),
-  createdAt: text("createdAt").notNull(),
-});
-
-export const meetingRecords = sqliteTable("meeting_records", {
-  id: text("id").primaryKey(),
-  spaceId: text("spaceId").notNull(), // References meeting_spaces(id)
-  title: text("title").notNull(),
-  date: text("date").notNull(),
-  transcript: text("transcript").notNull(), // Full transcript text
-  notes: text("notes"), // Optional user notes
-  meetingType: text("meetingType"), // normal|discovery
-  insight: text("insight"), // JSON string: {summary, participants, keyLearnings, followUps, etc.}
-  createdAt: text("createdAt").notNull(),
-});
-
-export const spaceNotes = sqliteTable("space_notes", {
-  id: text("id").primaryKey(),
-  spaceId: text("spaceId").notNull(), // References meeting_spaces(id)
-  title: text("title").notNull(),
-  content: text("content").notNull(),
-  createdAt: text("createdAt").notNull(),
-  updatedAt: text("updatedAt").notNull(),
-});
-
-// -----------------------------------------------------
 // HEALTH TABLES
 // -----------------------------------------------------
 export const healthBloodwork = sqliteTable("health_bloodwork", {

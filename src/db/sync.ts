@@ -7,9 +7,6 @@ import {
   prompts,
   aiLogs,
   goals,
-  meetingSpaces,
-  meetingRecords,
-  spaceNotes,
   healthBloodwork,
   healthWorkouts,
   healthProfile,
@@ -49,16 +46,6 @@ type Change =
   // PROMPTS / AI LOGS
   | { type: "insert"; table: "prompts"; data: any }
   | { type: "insert"; table: "aiLogs"; data: any }
-  // MEETINGS
-  | { type: "insert"; table: "meetingSpaces"; data: any }
-  | { type: "update"; table: "meetingSpaces"; id: string; data: any }
-  | { type: "delete"; table: "meetingSpaces"; id: string }
-  | { type: "insert"; table: "meetingRecords"; data: any }
-  | { type: "update"; table: "meetingRecords"; id: string; data: any }
-  | { type: "delete"; table: "meetingRecords"; id: string }
-  | { type: "insert"; table: "spaceNotes"; data: any }
-  | { type: "update"; table: "spaceNotes"; id: string; data: any }
-  | { type: "delete"; table: "spaceNotes"; id: string }
   // HEALTH
   | { type: "insert"; table: "healthBloodwork"; data: any }
   | { type: "update"; table: "healthBloodwork"; id: string; data: any }
@@ -312,52 +299,6 @@ async function apply(change: Change) {
     case "aiLogs":
       if (change.type === "insert") {
         return db.insert(aiLogs).values(change.data);
-      }
-      break;
-
-    // ---------------- MEETINGS ----------------
-    case "meetingSpaces":
-      if (change.type === "insert") {
-        return db.insert(meetingSpaces).values(change.data);
-      }
-      if (change.type === "update") {
-        return db
-          .update(meetingSpaces)
-          .set(change.data)
-          .where(eq(meetingSpaces.id, change.id));
-      }
-      if (change.type === "delete") {
-        return db.delete(meetingSpaces).where(eq(meetingSpaces.id, change.id));
-      }
-      break;
-
-    case "meetingRecords":
-      if (change.type === "insert") {
-        return db.insert(meetingRecords).values(change.data);
-      }
-      if (change.type === "update") {
-        return db
-          .update(meetingRecords)
-          .set(change.data)
-          .where(eq(meetingRecords.id, change.id));
-      }
-      if (change.type === "delete") {
-        return db.delete(meetingRecords).where(eq(meetingRecords.id, change.id));
-      }
-      break;
-
-    case "spaceNotes":
-      if (change.type === "insert") {
-        return db.insert(spaceNotes).values(change.data);
-      }
-      if (change.type === "update") {
-        return db
-          .update(spaceNotes)
-          .set(change.data)
-          .where(eq(spaceNotes.id, change.id));
-      }
-      if (change.type === "delete") {
-        return db.delete(spaceNotes).where(eq(spaceNotes.id, change.id));
       }
       break;
 
