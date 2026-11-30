@@ -23,7 +23,7 @@ import {
   ChevronLeft, ChevronRight, ChevronDown, BookOpen,
   Layers, Send, Loader2, Edit3, ArrowLeft, Mic, Download,
   Terminal, Zap, Copy, Check, Link2, Share2, Pin, PinOff, ClipboardCopy,
-  RefreshCw, ExternalLink, Maximize2,
+  RefreshCw, ExternalLink,
 } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { open as shellOpen } from '@tauri-apps/plugin-shell';
@@ -2575,6 +2575,40 @@ function injectKeyBridge(html: string): string {
 
 // ── ArtifactsPanel ────────────────────────────────────────────────────────────
 
+type ArtifactTypeInfo = {
+  label: string;
+  borderColor: string;  // Tailwind border-l color class
+  badgeBg: string;
+  badgeText: string;
+};
+
+const ARTIFACT_TYPE_MAP: Record<string, ArtifactTypeInfo> = {
+  understand:  { label: 'Understand',  borderColor: 'border-l-indigo-400',  badgeBg: 'bg-indigo-50',  badgeText: 'text-indigo-700'  },
+  breakdown:   { label: 'Breakdown',   borderColor: 'border-l-violet-400',  badgeBg: 'bg-violet-50',  badgeText: 'text-violet-700'  },
+  handoff:     { label: 'Handoff',     borderColor: 'border-l-amber-400',   badgeBg: 'bg-amber-50',   badgeText: 'text-amber-700'   },
+  prep:        { label: 'Prep',        borderColor: 'border-l-sky-400',     badgeBg: 'bg-sky-50',     badgeText: 'text-sky-700'     },
+  overview:    { label: 'Overview',    borderColor: 'border-l-emerald-400', badgeBg: 'bg-emerald-50', badgeText: 'text-emerald-700' },
+  walkthrough: { label: 'Walkthrough', borderColor: 'border-l-rose-400',   badgeBg: 'bg-rose-50',   badgeText: 'text-rose-700'   },
+  talktrack:   { label: 'Talk Track',  borderColor: 'border-l-orange-400',  badgeBg: 'bg-orange-50',  badgeText: 'text-orange-700'  },
+  other:       { label: 'Other',       borderColor: 'border-l-slate-300',   badgeBg: 'bg-slate-100',  badgeText: 'text-slate-600'   },
+};
+
+function detectArtifactType(artifact: SavedArtifact): ArtifactTypeInfo {
+  const metaType = artifact.meta?.type?.toLowerCase() ?? '';
+  const title = artifact.title.toLowerCase();
+  const tags = artifact.tags.map((t) => t.toLowerCase());
+  const all = [metaType, title, ...tags].join(' ');
+
+  if (all.includes('understand') || all.includes('understanding')) return ARTIFACT_TYPE_MAP.understand;
+  if (all.includes('breakdown') || all.includes('break down')) return ARTIFACT_TYPE_MAP.breakdown;
+  if (all.includes('handoff') || all.includes('hand-off') || all.includes('hand off')) return ARTIFACT_TYPE_MAP.handoff;
+  if (all.includes('prep') || all.includes('prepare') || all.includes('preparation')) return ARTIFACT_TYPE_MAP.prep;
+  if (all.includes('overview') || all.includes('summary')) return ARTIFACT_TYPE_MAP.overview;
+  if (all.includes('walkthrough') || all.includes('walk-through')) return ARTIFACT_TYPE_MAP.walkthrough;
+  if (all.includes('talk track') || all.includes('talktrack') || all.includes('pitch')) return ARTIFACT_TYPE_MAP.talktrack;
+  return ARTIFACT_TYPE_MAP.other;
+}
+
 function ArtifactsPanel({
   artifacts,
   onAdd,
@@ -2591,84 +2625,40 @@ function ArtifactsPanel({
   onView: (id: string) => void;
 }) {
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
-  const [downloadingId, setDownloadingId] = useState<string | null>(null);
-  const [downloadToast, setDownloadToast] = useState<{ type: 'success' | 'error'; message: string; filename?: string } | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [activeTagFilter, setActiveTagFilter] = useState<string | null>(null);
-  const [viewingArtifact, setViewingArtifact] = useState<SavedArtifact | null>(null);
-  const [presentMode, setPresentMode] = useState(false);
-  const [toolbarVisible, setToolbarVisible] = useState(true);
-  const toolbarTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const presentOverlayRef = useRef<HTMLDivElement | null>(null);
+  const [flashId, setFlashId] = useState<string | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
 
-  const openInWindow = (artifact: SavedArtifact, fullscreen = false) => {
+  const openInWindow = (artifact: SavedArtifact) => {
     if (!artifact.url) return;
     try {
       new WebviewWindow(`artifact-${artifact.id}`, {
         url: artifact.url,
         title: artifact.title,
-        width: fullscreen ? undefined : 1200,
-        height: fullscreen ? undefined : 800,
-        center: !fullscreen,
-        fullscreen,
+        width: 1200,
+        height: 800,
+        center: true,
         focus: true,
       });
     } catch {
-      // Tauri not available (web dev mode) — fall back to shell open
       shellOpen(artifact.url).catch(() => window.open(artifact.url, '_blank'));
     }
   };
 
-  const enterPresent = () => {
-    if (viewingArtifact?.url) {
-      openInWindow(viewingArtifact, true);
-    } else {
-      // Legacy: in-app fullscreen overlay for non-URL artifacts
-      setPresentMode(true);
-      setToolbarVisible(true);
-      setTimeout(() => {
-        presentOverlayRef.current?.requestFullscreen?.().catch(() => {});
-      }, 50);
-    }
+  const handleCardClick = (artifact: SavedArtifact) => {
+    openInWindow(artifact);
+    onView(artifact.id);
+    setFlashId(artifact.id);
+    setTimeout(() => setFlashId(null), 300);
   };
 
-  const exitPresent = () => {
-    setPresentMode(false);
-    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
-  };
-
-  const resetToolbarTimer = () => {
-    setToolbarVisible(true);
-    if (toolbarTimerRef.current) clearTimeout(toolbarTimerRef.current);
-    toolbarTimerRef.current = setTimeout(() => setToolbarVisible(false), 2000);
-  };
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && presentMode) { exitPresent(); return; }
-      if ((e.key === 'p' || e.key === 'P') && !e.metaKey && !e.ctrlKey && viewingArtifact?.url) {
-        const t = e.target as HTMLElement;
-        if (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable) return;
-        e.preventDefault();
-        enterPresent();
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [presentMode, viewingArtifact]);
-
-  // Also exit if OS fullscreen is closed via native controls
-  useEffect(() => {
-    const onFsChange = () => {
-      if (!document.fullscreenElement && presentMode) setPresentMode(false);
-    };
-    document.addEventListener('fullscreenchange', onFsChange);
-    return () => document.removeEventListener('fullscreenchange', onFsChange);
-  }, [presentMode]);
-
-  const showToast = (toast: typeof downloadToast) => {
-    setDownloadToast(toast);
-    setTimeout(() => setDownloadToast(null), 4000);
+  const handleCopyId = (e: React.MouseEvent, id: string) => {
+    e.stopPropagation();
+    navigator.clipboard.writeText(id).then(() => {
+      setCopiedId(id);
+      setTimeout(() => setCopiedId(null), 1500);
+    });
   };
 
   // Collect all unique tags across all artifacts for filter chips
@@ -2679,149 +2669,156 @@ function ArtifactsPanel({
   const filtered = artifacts.filter((a) => {
     if (activeTagFilter && !a.tags.includes(activeTagFilter)) return false;
     if (!q) return true;
-    const hay = [a.title, a.description, a.tags.join(' '), a.fileName || ''].join(' ').toLowerCase();
+    const hay = [a.title, a.description, a.tags.join(' '), a.fileName || '', a.meta?.topic || ''].join(' ').toLowerCase();
     return q.split(/\s+/).every((word) => hay.includes(word));
   });
 
-  // Sort: recently viewed first, then by createdAt
+  // Sort: most recently viewed or created first
   const sorted = [...filtered].sort((a, b) => {
-    const av = a.lastViewedAt ? new Date(a.lastViewedAt).getTime() : 0;
-    const bv = b.lastViewedAt ? new Date(b.lastViewedAt).getTime() : 0;
-    if (av !== bv) return bv - av;
-    return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+    const av = a.lastViewedAt ? new Date(a.lastViewedAt).getTime() : new Date(a.createdAt).getTime();
+    const bv = b.lastViewedAt ? new Date(b.lastViewedAt).getTime() : new Date(b.createdAt).getTime();
+    return bv - av;
   });
 
-  // In-app artifact viewer
-  if (viewingArtifact) {
-    return (
-      <div className="h-full flex flex-col">
-        {/* Viewer header */}
-        <div className="flex items-center gap-3 mb-3 shrink-0">
-          <button
-            onClick={() => setViewingArtifact(null)}
-            className="flex items-center gap-1.5 text-sm text-slate-500 hover:text-slate-800 transition-colors font-medium"
-          >
-            <ChevronLeft size={16} />
-            Back
-          </button>
-          <div className="flex-1 min-w-0">
-            <h2 className="text-sm font-semibold text-slate-800 truncate">{viewingArtifact.title}</h2>
-            {viewingArtifact.updatedAt && (
-              <p className="text-[11px] text-slate-400">Updated {new Date(viewingArtifact.updatedAt).toLocaleDateString()}</p>
-            )}
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              onClick={() => { setViewingArtifact(null); onReplace(viewingArtifact); }}
-              className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-slate-200 text-slate-600 hover:bg-slate-50 transition-colors"
-            >
-              <RefreshCw size={12} />
-              Replace
-            </button>
-            {viewingArtifact.url && (
-              <>
-                <button
-                  onClick={enterPresent}
-                  title="Present (P)"
-                  className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-slate-200 text-slate-600 hover:bg-slate-50 transition-colors"
-                >
-                  <Maximize2 size={12} />
-                  Present
-                </button>
-                <button
-                  onClick={() => shellOpen(viewingArtifact.url!)}
-                  className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-700 text-white transition-colors"
-                >
-                  <ExternalLink size={12} />
-                  Open in Claude
-                </button>
-              </>
-            )}
-          </div>
-        </div>
-        {/* Artifact viewer — opens in native Tauri window (bypasses X-Frame-Options) */}
-        <div className="flex-1 flex flex-col items-center justify-center gap-4 rounded-xl border border-slate-200 bg-slate-50">
-          {viewingArtifact.url ? (
-            <>
-              <div className="text-center space-y-1">
-                <p className="text-sm font-semibold text-slate-700">{viewingArtifact.title}</p>
-                {viewingArtifact.description && (
-                  <p className="text-xs text-slate-500 max-w-sm">{viewingArtifact.description}</p>
-                )}
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={() => openInWindow(viewingArtifact)}
-                  className="flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold bg-indigo-600 hover:bg-indigo-700 text-white transition-colors"
-                >
-                  <Maximize2 size={14} />
-                  Open in window
-                </button>
-                <button
-                  onClick={() => openInWindow(viewingArtifact, true)}
-                  className="flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 transition-colors"
-                >
-                  Present
-                </button>
-              </div>
-              <p className="text-[11px] text-slate-400">Opens as a native window — full artifact, no iframe restrictions</p>
-            </>
-          ) : (
-            <p className="text-sm text-slate-400">No Claude URL saved for this artifact.</p>
-          )}
-        </div>
+  // Recent strip: artifacts from last 7 days (by lastViewedAt or createdAt)
+  const sevenDaysAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
+  const recentArtifacts = sorted.filter((a) => {
+    const t = a.lastViewedAt ? new Date(a.lastViewedAt).getTime() : new Date(a.createdAt).getTime();
+    return t >= sevenDaysAgo;
+  });
 
-        {/* Present mode — full-window overlay */}
-        {presentMode && viewingArtifact.url && createPortal(
-          <div
-            ref={presentOverlayRef}
-            className="fixed inset-0 z-[500] bg-black flex flex-col"
-            onMouseMove={resetToolbarTimer}
-            style={{ animation: 'presentFadeIn 0.25s ease forwards' }}
-          >
-            <style>{`
-              @keyframes presentFadeIn { from { opacity: 0 } to { opacity: 1 } }
-            `}</style>
+  // Group remaining by type for the main grid
+  const typeOrder = ['understand', 'breakdown', 'handoff', 'prep', 'overview', 'walkthrough', 'talktrack', 'other'];
+
+  const groupedByType: Record<string, SavedArtifact[]> = {};
+  for (const a of sorted) {
+    const typeInfo = detectArtifactType(a);
+    const key = Object.keys(ARTIFACT_TYPE_MAP).find((k) => ARTIFACT_TYPE_MAP[k].label === typeInfo.label) ?? 'other';
+    if (!groupedByType[key]) groupedByType[key] = [];
+    groupedByType[key].push(a);
+  }
+  const typeKeys = typeOrder.filter((k) => groupedByType[k]?.length);
+  const showGrouped = typeKeys.length > 1 && !activeTagFilter && !q;
+
+  const ArtifactCard = ({ artifact, compact = false }: { artifact: SavedArtifact; compact?: boolean }) => {
+    const typeInfo = detectArtifactType(artifact);
+    const isFlashing = flashId === artifact.id;
+
+    return (
+      <div
+        key={artifact.id}
+        onClick={() => handleCardClick(artifact)}
+        className={`group relative bg-white border border-l-4 rounded-xl transition-all flex flex-col overflow-hidden cursor-pointer
+          ${typeInfo.borderColor}
+          ${isFlashing ? 'ring-2 ring-indigo-400 shadow-md' : 'border-slate-200 hover:shadow-md hover:border-slate-300'}
+          ${compact ? '' : ''}
+        `}
+      >
+        <div className="p-3.5 flex flex-col gap-2 flex-1">
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex-1 min-w-0">
+              <div className="flex items-center gap-1.5 flex-wrap mb-0.5">
+                <span className={`inline-flex px-1.5 py-0.5 rounded text-[9px] font-semibold uppercase tracking-wide ${typeInfo.badgeBg} ${typeInfo.badgeText}`}>
+                  {typeInfo.label}
+                </span>
+              </div>
+              <h3 className="text-sm font-semibold text-slate-800 leading-snug line-clamp-2">
+                {artifact.title}
+              </h3>
+            </div>
             <div
-              className="absolute top-0 left-0 right-0 z-10 flex items-center justify-between px-5 py-3 transition-all duration-300"
-              style={{
-                opacity: toolbarVisible ? 1 : 0,
-                pointerEvents: toolbarVisible ? 'auto' : 'none',
-                background: 'linear-gradient(to bottom, rgba(0,0,0,0.75) 0%, transparent 100%)',
-              }}
+              className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity shrink-0"
+              onClick={(e) => e.stopPropagation()}
             >
-              <span className="text-white/80 text-sm font-semibold tracking-wide truncate max-w-sm">{viewingArtifact.title}</span>
               <button
-                onClick={exitPresent}
-                className="flex items-center gap-1.5 text-white/60 hover:text-white text-xs font-medium transition-colors bg-white/10 hover:bg-white/20 px-3 py-1.5 rounded-full backdrop-blur-sm"
+                onClick={(e) => { e.stopPropagation(); onEdit(artifact); }}
+                title="Edit details"
+                className="p-1 rounded hover:bg-slate-100 text-slate-400 hover:text-slate-600 transition-colors"
               >
-                <X size={12} />
-                Exit (Esc)
+                <Edit3 size={11} />
+              </button>
+              <button
+                onClick={(e) => { e.stopPropagation(); onReplace(artifact); }}
+                title="Replace file"
+                className="p-1 rounded hover:bg-indigo-50 text-slate-400 hover:text-indigo-600 transition-colors"
+              >
+                <RefreshCw size={11} />
+              </button>
+              <button
+                onClick={(e) => { e.stopPropagation(); setConfirmDeleteId(artifact.id); }}
+                title="Remove"
+                className="p-1 rounded hover:bg-red-50 text-slate-400 hover:text-red-500 transition-colors"
+              >
+                <Trash2 size={11} />
               </button>
             </div>
-            <iframe
-              src={viewingArtifact.url}
-              className="flex-1 w-full border-0"
-              title={viewingArtifact.title}
-            />
-          </div>,
-          document.body
-        )}
+          </div>
+          {artifact.description && (
+            <p className="text-xs text-slate-500 leading-relaxed line-clamp-2">{artifact.description}</p>
+          )}
+          {artifact.tags.length > 0 && (
+            <div className="flex flex-wrap gap-1">
+              {artifact.tags.map((tag) => (
+                <button
+                  key={tag}
+                  onClick={(e) => { e.stopPropagation(); setActiveTagFilter(activeTagFilter === tag ? null : tag); }}
+                  className={`px-1.5 py-0.5 rounded-full text-[10px] font-medium transition-colors ${
+                    activeTagFilter === tag
+                      ? 'bg-indigo-100 text-indigo-700'
+                      : 'bg-slate-100 text-slate-500 hover:bg-indigo-50 hover:text-indigo-600'
+                  }`}
+                >
+                  {tag}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+        <div className="flex items-center justify-between gap-2 px-3.5 py-2 bg-slate-50 border-t border-slate-100">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="text-[10px] text-slate-400">
+              {artifact.lastViewedAt
+                ? `Viewed ${new Date(artifact.lastViewedAt).toLocaleDateString()}`
+                : artifact.updatedAt
+                  ? `Updated ${new Date(artifact.updatedAt).toLocaleDateString()}`
+                  : new Date(artifact.createdAt).toLocaleDateString()}
+            </span>
+            {/* Copyable MCP ID chip — visible on hover */}
+            <button
+              onClick={(e) => handleCopyId(e, artifact.id)}
+              title="Copy artifact ID (for MCP)"
+              className="opacity-0 group-hover:opacity-100 transition-opacity flex items-center gap-1 font-mono text-[9px] text-slate-400 hover:text-slate-700 bg-slate-100 hover:bg-slate-200 px-1.5 py-0.5 rounded"
+            >
+              {copiedId === artifact.id ? <Check size={8} className="text-green-600" /> : <Copy size={8} />}
+              <span className="truncate max-w-[80px]">{artifact.id.slice(0, 8)}</span>
+            </button>
+          </div>
+          {artifact.url && (
+            <button
+              onClick={(e) => { e.stopPropagation(); shellOpen(artifact.url!); }}
+              title="Open in Claude to edit"
+              className="opacity-0 group-hover:opacity-100 transition-opacity flex items-center gap-1 px-2 py-0.5 rounded bg-indigo-50 border border-indigo-200 text-indigo-700 text-[10px] font-semibold hover:bg-indigo-100 shrink-0"
+            >
+              <ExternalLink size={9} />
+              Claude
+            </button>
+          )}
+        </div>
       </div>
     );
-  }
+  };
 
   return (
     <div className="h-full flex flex-col gap-4">
       {/* Toolbar */}
       <div className="flex items-center gap-3">
-        <div className="flex-1 flex items-center gap-2 px-3 py-2 bg-white border border-slate-200 rounded-xl focus-within:ring-2 focus-within:ring-indigo-500 focus-within:border-transparent transition-all">
+        <div className="flex-1 flex items-center gap-2 px-3 py-2.5 bg-white border border-slate-200 rounded-xl focus-within:ring-2 focus-within:ring-indigo-500 focus-within:border-transparent transition-all">
           <Search size={14} className="text-slate-400 shrink-0" />
           <input
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Filter artifacts…"
+            placeholder="Search by title, description, or tag…"
             className="flex-1 text-sm bg-transparent outline-none text-slate-700 placeholder:text-slate-400"
           />
           {searchQuery && (
@@ -2832,7 +2829,7 @@ function ArtifactsPanel({
         </div>
         <button
           onClick={onAdd}
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-700 text-white transition-colors shadow-sm shrink-0"
+          className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-700 text-white transition-colors shadow-sm shrink-0"
         >
           <Plus size={13} />
           Save
@@ -2841,7 +2838,7 @@ function ArtifactsPanel({
 
       {/* Tag filter chips */}
       {allTags.length > 0 && (
-        <div className="flex items-center gap-1.5 flex-wrap">
+        <div className="flex items-center gap-1.5 flex-wrap -mt-1">
           {allTags.map((tag) => (
             <button
               key={tag}
@@ -2860,13 +2857,12 @@ function ArtifactsPanel({
               onClick={() => setActiveTagFilter(null)}
               className="px-2 py-1 rounded-full text-[11px] text-slate-400 hover:text-slate-600 transition-colors"
             >
-              Clear
+              × Clear
             </button>
           )}
         </div>
       )}
 
-      {/* Grid */}
       {sorted.length === 0 ? (
         <div className="flex-1 flex flex-col items-center justify-center text-center gap-3">
           <div className="w-12 h-12 rounded-2xl bg-slate-100 flex items-center justify-center">
@@ -2874,7 +2870,7 @@ function ArtifactsPanel({
           </div>
           <p className="text-slate-500 font-medium">No saved artifacts yet</p>
           <p className="text-slate-400 text-sm max-w-xs">
-            Download an artifact from Claude as HTML, then save it here permanently.
+            Save a Claude artifact URL here to open it instantly as a native window.
           </p>
           <button
             onClick={onAdd}
@@ -2885,130 +2881,77 @@ function ArtifactsPanel({
           </button>
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-          {sorted.map((artifact) => (
-            <div
-              key={artifact.id}
-              className="group bg-white border border-slate-200 border-l-4 border-l-indigo-400 rounded-xl hover:shadow-md hover:border-slate-300 transition-all flex flex-col overflow-hidden"
-            >
-              <div
-                className="p-4 flex flex-col gap-2 flex-1 cursor-pointer"
-                onClick={() => { setViewingArtifact(artifact); onView(artifact.id); }}
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <h3 className="text-sm font-semibold text-slate-800 leading-snug line-clamp-2">
-                        {artifact.title}
-                      </h3>
+        <div className="flex-1 overflow-y-auto space-y-6 pb-4">
+          {/* Recent strip — last 7 days */}
+          {recentArtifacts.length > 0 && !q && !activeTagFilter && (
+            <div>
+              <h4 className="text-[11px] font-semibold text-slate-400 uppercase tracking-widest mb-2">
+                Recent — last 7 days
+              </h4>
+              <div className="flex gap-3 overflow-x-auto pb-1 -mx-1 px-1">
+                {recentArtifacts.map((artifact) => {
+                  const typeInfo = detectArtifactType(artifact);
+                  const isFlashing = flashId === artifact.id;
+                  return (
+                    <div
+                      key={artifact.id}
+                      onClick={() => handleCardClick(artifact)}
+                      className={`group shrink-0 w-52 bg-white border border-l-4 rounded-xl cursor-pointer transition-all
+                        ${typeInfo.borderColor}
+                        ${isFlashing ? 'ring-2 ring-indigo-400 shadow-md' : 'border-slate-200 hover:shadow-md hover:border-slate-300'}
+                      `}
+                    >
+                      <div className="p-3">
+                        <span className={`inline-flex px-1.5 py-0.5 rounded text-[9px] font-semibold uppercase tracking-wide mb-1.5 ${typeInfo.badgeBg} ${typeInfo.badgeText}`}>
+                          {typeInfo.label}
+                        </span>
+                        <p className="text-xs font-semibold text-slate-800 line-clamp-2 leading-snug">{artifact.title}</p>
+                        <p className="text-[10px] text-slate-400 mt-1.5">
+                          {artifact.lastViewedAt
+                            ? `Viewed ${new Date(artifact.lastViewedAt).toLocaleDateString()}`
+                            : new Date(artifact.createdAt).toLocaleDateString()}
+                        </p>
+                      </div>
                     </div>
-                    {artifact.fileName && (
-                      <p className="text-[11px] text-slate-400 mt-0.5 truncate">{artifact.fileName}</p>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
-                    <button
-                      onClick={() => onEdit(artifact)}
-                      title="Edit details"
-                      className="p-1 rounded hover:bg-slate-100 text-slate-400 hover:text-slate-600 transition-colors"
-                    >
-                      <Edit3 size={12} />
-                    </button>
-                    <button
-                      onClick={() => onReplace(artifact)}
-                      title="Replace HTML file"
-                      className="p-1 rounded hover:bg-indigo-50 text-slate-400 hover:text-indigo-600 transition-colors"
-                    >
-                      <RefreshCw size={12} />
-                    </button>
-                    <button
-                      onClick={() => setConfirmDeleteId(artifact.id)}
-                      title="Remove"
-                      className="p-1 rounded hover:bg-red-50 text-slate-400 hover:text-red-500 transition-colors"
-                    >
-                      <Trash2 size={12} />
-                    </button>
-                  </div>
-                </div>
-                {artifact.description && (
-                  <p className="text-xs text-slate-500 leading-relaxed line-clamp-2">{artifact.description}</p>
-                )}
-                {artifact.tags.length > 0 && (
-                  <div className="flex flex-wrap gap-1 mt-1">
-                    {artifact.tags.map((tag) => (
-                      <button
-                        key={tag}
-                        onClick={(e) => { e.stopPropagation(); setActiveTagFilter(activeTagFilter === tag ? null : tag); }}
-                        className={`px-2 py-0.5 rounded-full text-[10px] font-medium transition-colors ${
-                          activeTagFilter === tag
-                            ? 'bg-indigo-100 text-indigo-700'
-                            : 'bg-slate-100 text-slate-500 hover:bg-indigo-50 hover:text-indigo-600'
-                        }`}
-                      >
-                        {tag}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-              <div className="flex items-center justify-between gap-2 px-4 py-2.5 bg-slate-50 border-t border-slate-100">
-                <div className="flex items-center gap-1.5 min-w-0">
-                  {artifact.lastViewedAt ? (
-                    <span className="text-[11px] text-slate-400">
-                      Viewed {new Date(artifact.lastViewedAt).toLocaleDateString()}
-                    </span>
-                  ) : artifact.updatedAt ? (
-                    <span className="text-[11px] text-slate-400">
-                      Updated {new Date(artifact.updatedAt).toLocaleDateString()}
-                    </span>
-                  ) : (
-                    <span className="text-[11px] text-slate-400">
-                      {new Date(artifact.createdAt).toLocaleDateString()}
-                    </span>
-                  )}
-                </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  {artifact.url && (
-                    <button
-                      onClick={(e) => { e.stopPropagation(); shellOpen(artifact.url!); }}
-                      title="Open in Claude to edit"
-                      className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-50 border border-indigo-200 text-indigo-700 text-[11px] font-semibold hover:bg-indigo-100 transition-colors"
-                    >
-                      <ExternalLink size={10} />
-                      Open in Claude
-                    </button>
-                  )}
-                </div>
+                  );
+                })}
               </div>
             </div>
-          ))}
-        </div>
-      )}
-
-      {/* Download toast */}
-      {downloadToast && (
-        <div className={`fixed bottom-6 right-6 z-[300] flex items-center gap-3 px-4 py-3 rounded-xl shadow-lg text-sm font-medium transition-all ${
-          downloadToast.type === 'success'
-            ? 'bg-slate-900 text-white'
-            : 'bg-red-600 text-white'
-        }`}>
-          {downloadToast.type === 'success' ? (
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" className="shrink-0 text-green-400">
-              <circle cx="8" cy="8" r="7" stroke="currentColor" strokeWidth="1.5"/>
-              <path d="M5 8l2 2 4-4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
-            </svg>
-          ) : (
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" className="shrink-0">
-              <circle cx="8" cy="8" r="7" stroke="currentColor" strokeWidth="1.5"/>
-              <path d="M8 5v3M8 11v.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/>
-            </svg>
           )}
-          <div>
-            <div>{downloadToast.message}</div>
-            {downloadToast.filename && (
-              <div className="text-[11px] opacity-60 mt-0.5 font-normal">{downloadToast.filename}</div>
-            )}
-          </div>
+
+          {/* Grouped grid or flat grid */}
+          {showGrouped ? (
+            typeKeys.map((key) => {
+              const group = groupedByType[key];
+              const typeInfo = ARTIFACT_TYPE_MAP[key];
+              return (
+                <div key={key}>
+                  <div className="flex items-center gap-2 mb-2">
+                    <span className={`inline-flex px-2 py-0.5 rounded text-[10px] font-semibold uppercase tracking-wide ${typeInfo.badgeBg} ${typeInfo.badgeText}`}>
+                      {typeInfo.label}
+                    </span>
+                    <span className="text-[11px] text-slate-400">{group.length}</span>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+                    {group.map((artifact) => (
+                      <ArtifactCard key={artifact.id} artifact={artifact} />
+                    ))}
+                  </div>
+                </div>
+              );
+            })
+          ) : (
+            <div>
+              {(q || activeTagFilter) && (
+                <p className="text-[11px] text-slate-400 mb-3">{sorted.length} result{sorted.length !== 1 ? 's' : ''}</p>
+              )}
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+                {sorted.map((artifact) => (
+                  <ArtifactCard key={artifact.id} artifact={artifact} />
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       )}
 
