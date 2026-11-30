@@ -332,7 +332,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
         properties: {
           query: {
             type: 'string',
-            description: 'Text to match against title, description, tags, and textContent (case-insensitive)',
+            description: 'Text to match against title, description, and tags (case-insensitive)',
           },
           tag: {
             type: 'string',
@@ -348,7 +348,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
     {
       name: 'get_artifact',
       description:
-        "Fetch a single saved artifact by id or url (the claude.ai link), including its full htmlContent and textContent.",
+        "Fetch a single saved artifact by id or url (the claude.ai link). Returns metadata and URL — content is kept in Claude, not stored locally.",
       inputSchema: {
         type: 'object',
         properties: {
@@ -360,7 +360,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
     {
       name: 'create_artifact',
       description:
-        "Save a new artifact to The Ball. If a row with the same url already exists it is updated in place (upsert). Always provide htmlContent so the user can download it. Provide textContent as plain text for search. The meta field carries structured metadata written by /understand.",
+        "Save a new artifact to The Ball. If a row with the same url already exists it is updated in place (upsert). Store the URL so the artifact can be opened in Claude later. The meta field carries structured metadata written by /understand.",
       inputSchema: {
         type: 'object',
         required: ['title', 'description'],
@@ -368,9 +368,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
           title: { type: 'string' },
           description: { type: 'string' },
           url: { type: 'string', description: 'claude.ai artifact URL — used as the upsert key' },
-          htmlContent: { type: 'string', description: 'Full HTML of the artifact page' },
-          textContent: { type: 'string', description: 'Plain text version for search/RAG' },
-          fileName: { type: 'string', description: 'Suggested download filename (e.g. "rezolve-overview.html")' },
+          fileName: { type: 'string', description: 'Suggested filename (e.g. "rezolve-overview.html")' },
           tags: {
             type: 'array',
             items: { type: 'string' },
@@ -395,7 +393,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
     {
       name: 'update_artifact',
       description:
-        "Update fields on an existing saved artifact. Only the fields you provide are changed. Use this to update description, tags, meta, lifecycle status, or replace htmlContent/textContent. Pass mark_verified=true to confirm an artifact is still current.",
+        "Update fields on an existing saved artifact. Only the fields you provide are changed. Use this to update description, tags, meta, lifecycle status, or url. Pass mark_verified=true to confirm an artifact is still current.",
       inputSchema: {
         type: 'object',
         required: ['id'],
@@ -404,8 +402,6 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
           title: { type: 'string' },
           description: { type: 'string' },
           url: { type: 'string' },
-          htmlContent: { type: 'string' },
-          textContent: { type: 'string' },
           fileName: { type: 'string' },
           tags: { type: 'array', items: { type: 'string' } },
           status: { type: 'string', enum: ['active', 'stale', 'archived'], description: 'Lifecycle status' },
@@ -889,9 +885,9 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         const params: any[] = [];
 
         if (query) {
-          conditions.push(`(LOWER(title) LIKE ? OR LOWER(description) LIKE ? OR LOWER(text_content) LIKE ? OR LOWER(tags) LIKE ?)`);
+          conditions.push(`(LOWER(title) LIKE ? OR LOWER(description) LIKE ? OR LOWER(tags) LIKE ?)`);
           const q = `%${query.toLowerCase()}%`;
-          params.push(q, q, q, q);
+          params.push(q, q, q);
         }
         if (tag) {
           conditions.push(`LOWER(tags) LIKE ?`);
@@ -940,8 +936,6 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           title: r.title,
           description: r.description,
           tags: r.tags ? JSON.parse(r.tags) : [],
-          htmlContent: r.html_content,
-          textContent: r.text_content,
           fileName: r.file_name,
           meta: r.meta ? JSON.parse(r.meta) : undefined,
           createdAt: r.createdAt,
@@ -951,7 +945,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 
       // ── create_artifact ─────────────────────────
       case 'create_artifact': {
-        const { title, description = '', url, htmlContent, textContent, fileName, tags = [], meta } = args as any;
+        const { title, description = '', url, fileName, tags = [], meta } = args as any;
 
         // Upsert-by-url: if a row already has this url, update it instead
         if (url) {
@@ -963,8 +957,8 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
             const existingId = (existing.rows[0] as any).id;
             const now = new Date().toISOString();
             await db.execute({
-              sql: `UPDATE saved_artifacts SET title=?, description=?, tags=?, html_content=?, text_content=?, file_name=?, meta=?, updatedAt=? WHERE id=?`,
-              args: [title, description, JSON.stringify(tags), htmlContent ?? null, textContent ?? null, fileName ?? null, meta ? JSON.stringify(meta) : null, now, existingId],
+              sql: `UPDATE saved_artifacts SET title=?, description=?, tags=?, file_name=?, meta=?, updatedAt=? WHERE id=?`,
+              args: [title, description, JSON.stringify(tags), fileName ?? null, meta ? JSON.stringify(meta) : null, now, existingId],
             });
             return text(JSON.stringify({ id: existingId, action: 'updated' }));
           }
@@ -974,8 +968,8 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         const id = `artifact-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
         const now = new Date().toISOString();
         await db.execute({
-          sql: `INSERT INTO saved_artifacts (id, url, title, description, tags, html_content, text_content, file_name, meta, createdAt, updatedAt) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
-          args: [id, url ?? null, title, description, JSON.stringify(tags), htmlContent ?? null, textContent ?? null, fileName ?? null, meta ? JSON.stringify(meta) : null, now, now],
+          sql: `INSERT INTO saved_artifacts (id, url, title, description, tags, file_name, meta, createdAt, updatedAt) VALUES (?,?,?,?,?,?,?,?,?)`,
+          args: [id, url ?? null, title, description, JSON.stringify(tags), fileName ?? null, meta ? JSON.stringify(meta) : null, now, now],
         });
 
         return text(JSON.stringify({ id, action: 'created' }));
@@ -992,8 +986,6 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         if (updates.title !== undefined) { fields.push('title=?'); params.push(updates.title); }
         if (updates.description !== undefined) { fields.push('description=?'); params.push(updates.description); }
         if (updates.url !== undefined) { fields.push('url=?'); params.push(updates.url); }
-        if (updates.htmlContent !== undefined) { fields.push('html_content=?'); params.push(updates.htmlContent); }
-        if (updates.textContent !== undefined) { fields.push('text_content=?'); params.push(updates.textContent); }
         if (updates.fileName !== undefined) { fields.push('file_name=?'); params.push(updates.fileName); }
         if (updates.tags !== undefined) { fields.push('tags=?'); params.push(JSON.stringify(updates.tags)); }
         if (updates.meta !== undefined) { fields.push('meta=?'); params.push(updates.meta ? JSON.stringify(updates.meta) : null); }

@@ -1513,18 +1513,7 @@ const KnowledgeViewInner: React.FC = () => {
           if (!file || !replacingArtifact) return;
           const reader = new FileReader();
           reader.onload = (ev) => {
-            const html = ev.target?.result as string;
-            const textContent = html
-              ? (() => {
-                  const cleaned = html.replace(/<script[\s\S]*?<\/script>/gi, '').replace(/<style[\s\S]*?<\/style>/gi, '');
-                  const d = document.createElement('div');
-                  d.innerHTML = cleaned;
-                  return (d.textContent || d.innerText || '').replace(/\s+/g, ' ').trim();
-                })()
-              : undefined;
             updateSavedArtifact(replacingArtifact.id, {
-              htmlContent: html,
-              textContent,
               fileName: file.name,
               updatedAt: new Date().toISOString(),
             });
@@ -2625,28 +2614,18 @@ function ArtifactsPanel({
     toolbarTimerRef.current = setTimeout(() => setToolbarVisible(false), 2000);
   };
 
-  // Esc exits; P enters when viewing an artifact with HTML
-  // Also handles postMessage from inside the iframe (iframe captures keyboard focus)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && presentMode) { exitPresent(); return; }
-      if (e.key === 'p' && !presentMode && viewingArtifact?.htmlContent) {
-        const tag = (e.target as HTMLElement)?.tagName;
-        if (tag === 'INPUT' || tag === 'TEXTAREA' || (e.target as HTMLElement)?.isContentEditable) return;
+      if ((e.key === 'p' || e.key === 'P') && !e.metaKey && !e.ctrlKey && viewingArtifact?.url) {
+        const t = e.target as HTMLElement;
+        if (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable) return;
         e.preventDefault();
         enterPresent();
       }
     };
-    const onMessage = (e: MessageEvent) => {
-      if (e.data === '__theball_present__' && !presentMode && viewingArtifact?.htmlContent) enterPresent();
-      if (e.data === '__theball_exit__' && presentMode) exitPresent();
-    };
     window.addEventListener('keydown', onKey);
-    window.addEventListener('message', onMessage);
-    return () => {
-      window.removeEventListener('keydown', onKey);
-      window.removeEventListener('message', onMessage);
-    };
+    return () => window.removeEventListener('keydown', onKey);
   }, [presentMode, viewingArtifact]);
 
   // Also exit if OS fullscreen is closed via native controls
@@ -2663,27 +2642,11 @@ function ArtifactsPanel({
     setTimeout(() => setDownloadToast(null), 4000);
   };
 
-  const handleDownload = async (artifact: SavedArtifact) => {
-    if (!artifact.htmlContent) return;
-    setDownloadingId(artifact.id);
-    try {
-      const slug = artifact.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
-      const filename = artifact.fileName || `${slug}.html`;
-      const path = await invoke<string>('save_to_downloads', { filename, content: artifact.htmlContent });
-      await invoke('reveal_in_finder', { path });
-      showToast({ type: 'success', message: 'Saved to Downloads', filename });
-    } catch {
-      showToast({ type: 'error', message: `Could not save "${artifact.title}" to Downloads` });
-    } finally {
-      setDownloadingId(null);
-    }
-  };
-
   // Keyword filter
   const q = searchQuery.toLowerCase().trim();
   const filtered = q
     ? artifacts.filter((a) => {
-        const hay = [a.title, a.description, a.tags.join(' '), a.textContent || '', a.fileName || ''].join(' ').toLowerCase();
+        const hay = [a.title, a.description, a.tags.join(' '), a.fileName || ''].join(' ').toLowerCase();
         return q.split(/\s+/).every((word) => hay.includes(word));
       })
     : artifacts;
@@ -2712,26 +2675,6 @@ function ArtifactsPanel({
             )}
           </div>
           <div className="flex items-center gap-2 shrink-0">
-            {viewingArtifact.htmlContent && (
-              <button
-                onClick={() => handleDownload(viewingArtifact)}
-                disabled={downloadingId === viewingArtifact.id}
-                className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-slate-200 text-slate-600 hover:bg-slate-50 transition-colors"
-              >
-                <Download size={12} />
-                Download
-              </button>
-            )}
-            {viewingArtifact.htmlContent && (
-              <button
-                onClick={enterPresent}
-                className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-slate-200 text-slate-600 hover:bg-slate-50 transition-colors"
-                title="Present — P"
-              >
-                <Maximize2 size={12} />
-                Present
-              </button>
-            )}
             <button
               onClick={() => { setViewingArtifact(null); onReplace(viewingArtifact); }}
               className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-slate-200 text-slate-600 hover:bg-slate-50 transition-colors"
@@ -2740,34 +2683,43 @@ function ArtifactsPanel({
               Replace
             </button>
             {viewingArtifact.url && (
-              <a
-                href={viewingArtifact.url}
-                target="_blank"
-                rel="noreferrer"
-                className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-700 text-white transition-colors"
-              >
-                <ExternalLink size={12} />
-                Open in Claude
-              </a>
+              <>
+                <button
+                  onClick={enterPresent}
+                  title="Present (P)"
+                  className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-slate-200 text-slate-600 hover:bg-slate-50 transition-colors"
+                >
+                  <Maximize2 size={12} />
+                  Present
+                </button>
+                <a
+                  href={viewingArtifact.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-700 text-white transition-colors"
+                >
+                  <ExternalLink size={12} />
+                  Open in Claude
+                </a>
+              </>
             )}
           </div>
         </div>
-        {/* Rendered artifact */}
-        {viewingArtifact.htmlContent ? (
+        {/* Artifact viewer — iframe loads from Claude URL */}
+        {viewingArtifact.url ? (
           <iframe
-            srcDoc={injectKeyBridge(viewingArtifact.htmlContent)}
-            sandbox="allow-scripts allow-same-origin"
+            src={viewingArtifact.url}
             className="flex-1 w-full rounded-xl border border-slate-200 bg-white"
             title={viewingArtifact.title}
           />
         ) : (
           <div className="flex-1 flex items-center justify-center text-slate-400 text-sm">
-            No HTML file stored for this artifact.
+            No Claude URL saved for this artifact.
           </div>
         )}
 
         {/* Present mode — full-window overlay */}
-        {presentMode && viewingArtifact.htmlContent && createPortal(
+        {presentMode && viewingArtifact.url && createPortal(
           <div
             ref={presentOverlayRef}
             className="fixed inset-0 z-[500] bg-black flex flex-col"
@@ -2777,7 +2729,6 @@ function ArtifactsPanel({
             <style>{`
               @keyframes presentFadeIn { from { opacity: 0 } to { opacity: 1 } }
             `}</style>
-            {/* Auto-hiding toolbar */}
             <div
               className="absolute top-0 left-0 right-0 z-10 flex items-center justify-between px-5 py-3 transition-all duration-300"
               style={{
@@ -2796,8 +2747,7 @@ function ArtifactsPanel({
               </button>
             </div>
             <iframe
-              srcDoc={injectKeyBridge(viewingArtifact.htmlContent)}
-              sandbox="allow-scripts allow-same-origin"
+              src={viewingArtifact.url}
               className="flex-1 w-full border-0"
               title={viewingArtifact.title}
             />
@@ -2863,7 +2813,7 @@ function ArtifactsPanel({
             >
               <div
                 className="p-4 flex flex-col gap-2 flex-1 cursor-pointer"
-                onClick={() => artifact.htmlContent && setViewingArtifact(artifact)}
+                onClick={() => setViewingArtifact(artifact)}
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex-1 min-w-0">
@@ -2917,21 +2867,6 @@ function ArtifactsPanel({
                   )}
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
-                  {artifact.htmlContent && (
-                    <button
-                      onClick={() => handleDownload(artifact)}
-                      disabled={downloadingId === artifact.id}
-                      title="Save to Downloads"
-                      className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 border border-slate-200 text-slate-600 text-[11px] font-semibold hover:bg-slate-200 transition-colors disabled:opacity-50"
-                    >
-                      {downloadingId === artifact.id ? (
-                        <Loader2 size={10} className="animate-spin" />
-                      ) : (
-                        <Download size={10} />
-                      )}
-                      Download
-                    </button>
-                  )}
                   {artifact.url && (
                     <a
                       href={artifact.url}
@@ -3036,58 +2971,16 @@ function ArtifactModal({
   const [title, setTitle] = useState(initial?.title ?? '');
   const [description, setDescription] = useState(initial?.description ?? '');
   const [tagInput, setTagInput] = useState(initial?.tags.join(', ') ?? '');
-  const [htmlContent, setHtmlContent] = useState<string | undefined>(initial?.htmlContent);
-  const [fileName, setFileName] = useState<string | undefined>(initial?.fileName);
-  const fileInputRef = useRef<HTMLInputElement>(null);
-
-  const processFile = (file: File) => {
-    if (!file.name.endsWith('.html') && file.type !== 'text/html') return;
-    setFileName(file.name);
-    const reader = new FileReader();
-    reader.onload = (ev) => {
-      const html = ev.target?.result as string;
-      setHtmlContent(html);
-      if (!title.trim()) {
-        const extracted = extractHtmlTitle(html);
-        if (extracted) setTitle(extracted);
-      }
-    };
-    reader.readAsText(file);
-  };
-
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) processFile(file);
-  };
-
-  const handleDragOver = (e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-  };
-
-  const handleDrop = (e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    const file = e.dataTransfer.files?.[0];
-    if (file) processFile(file);
-  };
-
   const handleSave = () => {
     if (!title.trim()) return;
     const tags = tagInput.split(',').map((t) => t.trim()).filter(Boolean);
-    const textContent = htmlContent ? extractHtmlText(htmlContent) : undefined;
     onSave({
       url: url.trim() || undefined,
       title: title.trim(),
       description: description.trim(),
       tags,
-      htmlContent,
-      textContent,
-      fileName,
     });
   };
-
-  const hasFile = !!htmlContent;
 
   return (
     <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/40 backdrop-blur-sm">
@@ -3099,47 +2992,6 @@ function ArtifactModal({
           <button onClick={onCancel} className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-400 hover:text-slate-600 transition-colors">
             <X size={15} />
           </button>
-        </div>
-
-        {/* File upload zone */}
-        <div
-          onClick={() => fileInputRef.current?.click()}
-          onDragOver={handleDragOver}
-          onDrop={handleDrop}
-          className={`relative flex flex-col items-center justify-center gap-2 p-5 rounded-xl border-2 border-dashed cursor-pointer transition-colors ${
-            hasFile
-              ? 'border-indigo-300 bg-indigo-50'
-              : 'border-slate-200 hover:border-indigo-300 hover:bg-slate-50'
-          }`}
-        >
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".html"
-            className="hidden"
-            onChange={handleFileChange}
-          />
-          {hasFile ? (
-            <>
-              <div className="w-8 h-8 rounded-lg bg-indigo-100 flex items-center justify-center">
-                <FileText size={16} className="text-indigo-600" />
-              </div>
-              <div className="text-center">
-                <p className="text-sm font-semibold text-indigo-700">{fileName}</p>
-                <p className="text-xs text-indigo-500 mt-0.5">Click to replace file</p>
-              </div>
-            </>
-          ) : (
-            <>
-              <div className="w-8 h-8 rounded-lg bg-slate-100 flex items-center justify-center">
-                <Upload size={16} className="text-slate-400" />
-              </div>
-              <div className="text-center">
-                <p className="text-sm font-medium text-slate-600">Drop your artifact HTML here</p>
-                <p className="text-xs text-slate-400 mt-0.5">Download from Claude → save here for permanent access</p>
-              </div>
-            </>
-          )}
         </div>
 
         <div className="flex flex-col gap-3">

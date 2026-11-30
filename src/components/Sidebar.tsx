@@ -475,22 +475,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
     {showMore ? "Less" : "More"}
   </button>
 
-  {/* Collapsible: Meetings, Blood */}
+  {/* Collapsible: Blood */}
   {showMore && (
     <div className="space-y-0.5">
-      <button
-        onClick={() => onNavigate("meetings")}
-        className={cn(
-          "w-full flex items-center gap-2 px-3 py-2 text-sm rounded-md transition-colors",
-          currentView === "meetings"
-            ? "bg-white text-slate-900 shadow-sm border border-slate-200"
-            : "text-slate-600 hover:bg-slate-200/50 hover:text-slate-900"
-        )}
-      >
-        <CalendarClock size={18} className={cn("transition-colors", currentView === "meetings" ? "text-indigo-600" : "text-slate-400")} />
-        Meetings
-      </button>
-
       <button
         onClick={() => onNavigate("health")}
         className={cn(

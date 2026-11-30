@@ -305,8 +305,6 @@
     title: string;
     description: string;
     tags: string[];
-    htmlContent?: string; // Full HTML file content
-    textContent?: string; // Stripped plain text for search/RAG
     fileName?: string; // Original filename
     meta?: ArtifactMeta; // Structured metadata written by /understand
 
