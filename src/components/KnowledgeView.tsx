@@ -23,7 +23,7 @@ import {
   ChevronLeft, ChevronRight, ChevronDown, BookOpen,
   Layers, Send, Loader2, Edit3, ArrowLeft, Mic, Download,
   Terminal, Zap, Copy, Check, Link2, Share2, Pin, PinOff, ClipboardCopy,
-  RefreshCw, ExternalLink,
+  RefreshCw, ExternalLink, Database,
 } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { open as shellOpen } from '@tauri-apps/plugin-shell';
@@ -1327,6 +1327,7 @@ const KnowledgeViewInner: React.FC<{ domain: 'work' | 'personal' }> = ({ domain 
               onDelete={(id) => deleteSavedArtifact(id)}
               onReplace={(a) => { setReplacingArtifact(a); replaceFileInputRef.current?.click(); }}
               onView={(id) => touchArtifactViewed(id)}
+              onUpdate={(id, updates) => updateSavedArtifact(id, updates)}
             />
           ) : activeTab === 'commands' ? (
             <CommandsPanel
@@ -2632,6 +2633,7 @@ function ArtifactsPanel({
   onDelete,
   onReplace,
   onView,
+  onUpdate,
 }: {
   artifacts: SavedArtifact[];
   // Work and personal are separate headspaces, so each gets its own view
@@ -2642,6 +2644,7 @@ function ArtifactsPanel({
   onDelete: (id: string) => void;
   onReplace: (artifact: SavedArtifact) => void;
   onView: (id: string) => void;
+  onUpdate: (id: string, updates: Partial<SavedArtifact>) => void;
 }) {
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -2657,6 +2660,7 @@ function ArtifactsPanel({
   // apart. Only ever ONE preview is mounted (these run to 1.6MB), and it loads
   // after a short dwell so sweeping the list doesn't read sixteen files.
   const [preview, setPreview] = useState<{ id: string; html: string } | null>(null);
+  const [storingId, setStoringId] = useState<string | null>(null);
   const hoverTimer = useRef<number | null>(null);
   const hoverSeq = useRef(0);
 
@@ -2758,6 +2762,32 @@ function ArtifactsPanel({
     setViewingHtml(null);
   };
 
+  // Keeping an artifact in the database is a per-artifact choice, not a
+  // blanket rule — you pick the ones you want to keep hold of. Personal only:
+  // work artifacts are company material and the button is never offered.
+  const toggleStoredInDb = async (e: React.MouseEvent, artifact: SavedArtifact) => {
+    e.stopPropagation();
+    if (artifact.domain !== 'personal') return;
+
+    if (artifact.htmlContent) {
+      // Explicit null, not undefined — Drizzle skips undefined columns, so
+      // undefined would leave the old content sitting in the database.
+      onUpdate(artifact.id, { htmlContent: null, textContent: null });
+      return;
+    }
+    if (!artifact.filePath) return;
+    setStoringId(artifact.id);
+    try {
+      const bytes: number[] = await invoke('read_knowledge_file', { path: artifact.filePath });
+      const html = new TextDecoder().decode(new Uint8Array(bytes));
+      onUpdate(artifact.id, { htmlContent: html });
+    } catch {
+      // File unreadable — leave the artifact exactly as it was.
+    } finally {
+      setStoringId(null);
+    }
+  };
+
   const handleCopyId = (e: React.MouseEvent, id: string) => {
     e.stopPropagation();
     navigator.clipboard.writeText(id).then(() => {
@@ -2854,6 +2884,26 @@ function ArtifactsPanel({
               className="p-1.5 rounded hover:bg-indigo-50 text-slate-400 hover:text-indigo-600 transition-colors"
             >
               <ExternalLink size={12} />
+            </button>
+          )}
+          {artifact.domain === 'personal' && artifact.filePath && (
+            <button
+              onClick={(e) => toggleStoredInDb(e, artifact)}
+              disabled={storingId === artifact.id}
+              title={
+                artifact.htmlContent
+                  ? 'Kept in the database — click to remove (the file on disk stays)'
+                  : 'Keep a copy in the database so it travels with you'
+              }
+              className={`p-1.5 rounded transition-colors ${
+                artifact.htmlContent
+                  ? 'text-emerald-600 hover:bg-emerald-50'
+                  : 'text-slate-400 hover:bg-slate-100 hover:text-slate-700'
+              }`}
+            >
+              {storingId === artifact.id
+                ? <Loader2 size={12} className="animate-spin" />
+                : <Database size={12} />}
             </button>
           )}
           <button

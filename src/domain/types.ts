@@ -268,8 +268,11 @@
     // is the subject, and subject is how you actually go looking for one.
     topic?: string;
     filePath?: string; // Absolute path on disk: ~/Documents/Claude/Projects/Me & My Work/13. Artifacts/
-    htmlContent?: string; // Legacy: HTML stored in DB (prefer filePath going forward)
-    textContent?: string; // Stripped text for search/RAG
+    // Stored in the DB for PERSONAL artifacts only — work artifacts live on
+    // disk at filePath and never put their content in Turso. Nullable because
+    // removing a kept copy has to write an explicit null.
+    htmlContent?: string | null;
+    textContent?: string | null; // Stripped text for search/RAG
     fileName?: string; // Original filename
     meta?: ArtifactMeta; // Structured metadata written by /understand
 
