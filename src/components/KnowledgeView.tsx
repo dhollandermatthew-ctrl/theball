@@ -2575,38 +2575,41 @@ function injectKeyBridge(html: string): string {
 
 // ── ArtifactsPanel ────────────────────────────────────────────────────────────
 
-type ArtifactTypeInfo = {
-  label: string;
-  borderColor: string;  // Tailwind border-l color class
-  badgeBg: string;
-  badgeText: string;
-};
+type ArtifactTypeInfo = { label: string; dot: string; chip: string };
 
+// Order here is the order groups render in: the shapes you reach for most, first.
 const ARTIFACT_TYPE_MAP: Record<string, ArtifactTypeInfo> = {
-  understand:  { label: 'Understand',  borderColor: 'border-l-indigo-400',  badgeBg: 'bg-indigo-50',  badgeText: 'text-indigo-700'  },
-  breakdown:   { label: 'Breakdown',   borderColor: 'border-l-violet-400',  badgeBg: 'bg-violet-50',  badgeText: 'text-violet-700'  },
-  handoff:     { label: 'Handoff',     borderColor: 'border-l-amber-400',   badgeBg: 'bg-amber-50',   badgeText: 'text-amber-700'   },
-  prep:        { label: 'Prep',        borderColor: 'border-l-sky-400',     badgeBg: 'bg-sky-50',     badgeText: 'text-sky-700'     },
-  overview:    { label: 'Overview',    borderColor: 'border-l-emerald-400', badgeBg: 'bg-emerald-50', badgeText: 'text-emerald-700' },
-  walkthrough: { label: 'Walkthrough', borderColor: 'border-l-rose-400',   badgeBg: 'bg-rose-50',   badgeText: 'text-rose-700'   },
-  talktrack:   { label: 'Talk Track',  borderColor: 'border-l-orange-400',  badgeBg: 'bg-orange-50',  badgeText: 'text-orange-700'  },
-  other:       { label: 'Other',       borderColor: 'border-l-slate-300',   badgeBg: 'bg-slate-100',  badgeText: 'text-slate-600'   },
+  understand: { label: 'Understand', dot: 'bg-indigo-400',  chip: 'text-indigo-600'  },
+  decision:   { label: 'Decision',   dot: 'bg-rose-400',    chip: 'text-rose-600'    },
+  breakdown:  { label: 'Breakdown',  dot: 'bg-violet-400',  chip: 'text-violet-600'  },
+  prep:       { label: 'Prep',       dot: 'bg-sky-400',     chip: 'text-sky-600'     },
+  handoff:    { label: 'Handoff',    dot: 'bg-amber-400',   chip: 'text-amber-600'   },
+  overview:   { label: 'Overview',   dot: 'bg-emerald-400', chip: 'text-emerald-600' },
+  reference:  { label: 'Reference',  dot: 'bg-teal-400',    chip: 'text-teal-600'    },
+  other:      { label: 'Other',      dot: 'bg-slate-300',   chip: 'text-slate-500'   },
 };
 
-function detectArtifactType(artifact: SavedArtifact): ArtifactTypeInfo {
-  const metaType = artifact.meta?.type?.toLowerCase() ?? '';
-  const title = artifact.title.toLowerCase();
-  const tags = artifact.tags.map((t) => t.toLowerCase());
-  const all = [metaType, title, ...tags].join(' ');
+const TYPE_ORDER = Object.keys(ARTIFACT_TYPE_MAP);
 
-  if (all.includes('understand') || all.includes('understanding')) return ARTIFACT_TYPE_MAP.understand;
-  if (all.includes('breakdown') || all.includes('break down')) return ARTIFACT_TYPE_MAP.breakdown;
-  if (all.includes('handoff') || all.includes('hand-off') || all.includes('hand off')) return ARTIFACT_TYPE_MAP.handoff;
-  if (all.includes('prep') || all.includes('prepare') || all.includes('preparation')) return ARTIFACT_TYPE_MAP.prep;
-  if (all.includes('overview') || all.includes('summary')) return ARTIFACT_TYPE_MAP.overview;
-  if (all.includes('walkthrough') || all.includes('walk-through')) return ARTIFACT_TYPE_MAP.walkthrough;
-  if (all.includes('talk track') || all.includes('talktrack') || all.includes('pitch')) return ARTIFACT_TYPE_MAP.talktrack;
-  return ARTIFACT_TYPE_MAP.other;
+// The MCP enforces `type` on write, so trust it. Artifacts saved before that
+// landed fall back to the old meta blob, then to Other.
+function resolveTypeKey(artifact: SavedArtifact): string {
+  const t = (artifact.type ?? artifact.meta?.type ?? '').toLowerCase().trim();
+  return t in ARTIFACT_TYPE_MAP ? t : 'other';
+}
+
+function resolveType(artifact: SavedArtifact): ArtifactTypeInfo {
+  return ARTIFACT_TYPE_MAP[resolveTypeKey(artifact)];
+}
+
+// Prefer the short card line; fall back to the long description for artifacts
+// that predate the split, trimmed so one row never becomes three.
+function cardLine(artifact: SavedArtifact): string | undefined {
+  if (artifact.summary) return artifact.summary;
+  if (!artifact.description) return undefined;
+  return artifact.description.length > 130
+    ? `${artifact.description.slice(0, 130).trimEnd()}…`
+    : artifact.description;
 }
 
 function ArtifactsPanel({
@@ -2709,112 +2712,87 @@ function ArtifactsPanel({
     return bv - av;
   });
 
-  // Recent strip: artifacts from last 7 days (by lastViewedAt or createdAt)
-  const sevenDaysAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
-  const recentArtifacts = sorted.filter((a) => {
-    const t = a.lastViewedAt ? new Date(a.lastViewedAt).getTime() : new Date(a.createdAt).getTime();
-    return t >= sevenDaysAgo;
-  });
-
   // Group remaining by type for the main grid
-  const typeOrder = ['understand', 'breakdown', 'handoff', 'prep', 'overview', 'walkthrough', 'talktrack', 'other'];
-
-  const groupedByType: Record<string, SavedArtifact[]> = {};
+  // Domain is the top-level split (work vs personal are separate headspaces),
+  // type groups within it. Searching flattens both.
+  const domains: Array<'work' | 'personal'> = ['work', 'personal'];
+  const grouped: Record<string, Record<string, SavedArtifact[]>> = { work: {}, personal: {} };
   for (const a of sorted) {
-    const typeInfo = detectArtifactType(a);
-    const key = Object.keys(ARTIFACT_TYPE_MAP).find((k) => ARTIFACT_TYPE_MAP[k].label === typeInfo.label) ?? 'other';
-    if (!groupedByType[key]) groupedByType[key] = [];
-    groupedByType[key].push(a);
+    const d = a.domain === 'personal' ? 'personal' : 'work';
+    const key = resolveTypeKey(a);
+    (grouped[d][key] ||= []).push(a);
   }
-  const typeKeys = typeOrder.filter((k) => groupedByType[k]?.length);
-  const showGrouped = typeKeys.length > 1 && !activeTagFilter && !q;
+  const showGrouped = !activeTagFilter && !q;
 
-  const ArtifactCard = ({ artifact, compact = false }: { artifact: SavedArtifact; compact?: boolean }) => {
-    const typeInfo = detectArtifactType(artifact);
+  // One row per artifact. Title carries the scan; everything else is quiet.
+  // `showType` is only on in flat/search mode — when grouped, the header says it.
+  const ArtifactRow = ({ artifact, showType = false }: { artifact: SavedArtifact; showType?: boolean }) => {
+    const typeInfo = resolveType(artifact);
+    const line = cardLine(artifact);
     const isFlashing = flashId === artifact.id;
+    const date = artifact.lastViewedAt || artifact.updatedAt || artifact.createdAt;
 
     return (
       <div
-        key={artifact.id}
         onClick={() => handleCardClick(artifact)}
-        className={`group relative bg-white border border-l-4 rounded-xl transition-all flex flex-col overflow-hidden cursor-pointer
-          ${typeInfo.borderColor}
-          ${isFlashing ? 'ring-2 ring-indigo-400 shadow-md' : 'border-slate-200 hover:shadow-md hover:border-slate-300'}
-          ${compact ? '' : ''}
+        className={`group flex items-center gap-3 pl-3 pr-2.5 py-2 rounded-lg cursor-pointer border transition-colors
+          ${isFlashing ? 'border-indigo-300 bg-indigo-50/60' : 'border-transparent hover:border-slate-200 hover:bg-slate-50'}
         `}
       >
-        <div className="p-3.5 flex flex-col gap-2 flex-1">
-          <div className="flex items-start justify-between gap-2">
-            <div className="flex-1 min-w-0">
-              <div className="flex items-center gap-1.5 flex-wrap mb-0.5">
-                <span className={`inline-flex px-1.5 py-0.5 rounded text-[9px] font-semibold uppercase tracking-wide ${typeInfo.badgeBg} ${typeInfo.badgeText}`}>
-                  {typeInfo.label}
-                </span>
-              </div>
-              <h3 className="text-sm font-semibold text-slate-800 leading-snug line-clamp-2">
-                {artifact.title}
-              </h3>
-            </div>
-            <div
-              className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity shrink-0"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <button
-                onClick={(e) => { e.stopPropagation(); onEdit(artifact); }}
-                title="Edit details"
-                className="p-1 rounded hover:bg-slate-100 text-slate-400 hover:text-slate-600 transition-colors"
-              >
-                <Edit3 size={11} />
-              </button>
-              <button
-                onClick={(e) => { e.stopPropagation(); onReplace(artifact); }}
-                title="Replace file"
-                className="p-1 rounded hover:bg-indigo-50 text-slate-400 hover:text-indigo-600 transition-colors"
-              >
-                <RefreshCw size={11} />
-              </button>
-              <button
-                onClick={(e) => { e.stopPropagation(); setConfirmDeleteId(artifact.id); }}
-                title="Remove"
-                className="p-1 rounded hover:bg-red-50 text-slate-400 hover:text-red-500 transition-colors"
-              >
-                <Trash2 size={11} />
-              </button>
-            </div>
+        <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${typeInfo.dot}`} />
+
+        <div className="flex-1 min-w-0">
+          <div className="flex items-baseline gap-2">
+            <h3 className="text-[13.5px] font-semibold text-slate-800 leading-tight truncate">
+              {artifact.title}
+            </h3>
+            {showType && (
+              <span className={`text-[9px] font-semibold uppercase tracking-wide shrink-0 ${typeInfo.chip}`}>
+                {typeInfo.label}
+              </span>
+            )}
           </div>
-          {artifact.description && (
-            <p className="text-xs text-slate-500 leading-relaxed line-clamp-2">{artifact.description}</p>
-          )}
+          {line && <p className="text-[11.5px] text-slate-500 leading-snug truncate mt-0.5">{line}</p>}
         </div>
-        <div className="flex items-center justify-between gap-2 px-3.5 py-2 bg-slate-50 border-t border-slate-100">
-          <div className="flex items-center gap-2 min-w-0">
-            <span className="text-[10px] text-slate-400">
-              {artifact.lastViewedAt
-                ? `Viewed ${new Date(artifact.lastViewedAt).toLocaleDateString()}`
-                : artifact.updatedAt
-                  ? `Updated ${new Date(artifact.updatedAt).toLocaleDateString()}`
-                  : new Date(artifact.createdAt).toLocaleDateString()}
-            </span>
-            {/* Copyable MCP ID chip — visible on hover */}
-            <button
-              onClick={(e) => handleCopyId(e, artifact.id)}
-              title="Copy artifact ID (for MCP)"
-              className="opacity-0 group-hover:opacity-100 transition-opacity flex items-center gap-1 font-mono text-[9px] text-slate-400 hover:text-slate-700 bg-slate-100 hover:bg-slate-200 px-1.5 py-0.5 rounded"
-            >
-              {copiedId === artifact.id ? <Check size={8} className="text-green-600" /> : <Copy size={8} />}
-              <span className="truncate max-w-[80px]">{artifact.id.slice(0, 8)}</span>
-            </button>
-          </div>
+
+        <span className="text-[10px] text-slate-400 shrink-0 tabular-nums group-hover:opacity-0 transition-opacity">
+          {new Date(date).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
+        </span>
+
+        <div
+          className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity shrink-0 -ml-12"
+          onClick={(e) => e.stopPropagation()}
+        >
           {artifact.url && (
             <button
               onClick={(e) => { e.stopPropagation(); shellOpen(artifact.url!); }}
-              title="Open in Claude to edit"
-              className="opacity-0 group-hover:opacity-100 transition-opacity flex items-center gap-1 px-2 py-0.5 rounded bg-indigo-50 border border-indigo-200 text-indigo-700 text-[10px] font-semibold hover:bg-indigo-100 shrink-0"
+              title="Open in Claude"
+              className="p-1.5 rounded hover:bg-indigo-50 text-slate-400 hover:text-indigo-600 transition-colors"
             >
-              <ExternalLink size={9} />
-              Claude
+              <ExternalLink size={12} />
             </button>
           )}
+          <button
+            onClick={(e) => handleCopyId(e, artifact.id)}
+            title="Copy artifact ID (for MCP)"
+            className="p-1.5 rounded hover:bg-slate-100 text-slate-400 hover:text-slate-700 transition-colors"
+          >
+            {copiedId === artifact.id ? <Check size={12} className="text-green-600" /> : <Copy size={12} />}
+          </button>
+          <button
+            onClick={(e) => { e.stopPropagation(); onEdit(artifact); }}
+            title="Edit details"
+            className="p-1.5 rounded hover:bg-slate-100 text-slate-400 hover:text-slate-600 transition-colors"
+          >
+            <Edit3 size={12} />
+          </button>
+          <button
+            onClick={(e) => { e.stopPropagation(); setConfirmDeleteId(artifact.id); }}
+            title="Remove"
+            className="p-1.5 rounded hover:bg-red-50 text-slate-400 hover:text-red-500 transition-colors"
+          >
+            <Trash2 size={12} />
+          </button>
         </div>
       </div>
     );
@@ -2867,75 +2845,42 @@ function ArtifactsPanel({
           </button>
         </div>
       ) : (
-        <div className="flex-1 overflow-y-auto space-y-6 pb-4">
-          {/* Recent strip — last 7 days */}
-          {recentArtifacts.length > 0 && !q && !activeTagFilter && (
-            <div>
-              <h4 className="text-[11px] font-semibold text-slate-400 uppercase tracking-widest mb-2">
-                Recent — last 7 days
-              </h4>
-              <div className="flex gap-3 overflow-x-auto pb-1 -mx-1 px-1">
-                {recentArtifacts.map((artifact) => {
-                  const typeInfo = detectArtifactType(artifact);
-                  const isFlashing = flashId === artifact.id;
-                  return (
-                    <div
-                      key={artifact.id}
-                      onClick={() => handleCardClick(artifact)}
-                      className={`group shrink-0 w-52 bg-white border border-l-4 rounded-xl cursor-pointer transition-all
-                        ${typeInfo.borderColor}
-                        ${isFlashing ? 'ring-2 ring-indigo-400 shadow-md' : 'border-slate-200 hover:shadow-md hover:border-slate-300'}
-                      `}
-                    >
-                      <div className="p-3">
-                        <span className={`inline-flex px-1.5 py-0.5 rounded text-[9px] font-semibold uppercase tracking-wide mb-1.5 ${typeInfo.badgeBg} ${typeInfo.badgeText}`}>
-                          {typeInfo.label}
-                        </span>
-                        <p className="text-xs font-semibold text-slate-800 line-clamp-2 leading-snug">{artifact.title}</p>
-                        <p className="text-[10px] text-slate-400 mt-1.5">
-                          {artifact.lastViewedAt
-                            ? `Viewed ${new Date(artifact.lastViewedAt).toLocaleDateString()}`
-                            : new Date(artifact.createdAt).toLocaleDateString()}
-                        </p>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          {/* Grouped grid or flat grid */}
+        <div className="flex-1 overflow-y-auto pb-4 max-w-3xl">
           {showGrouped ? (
-            typeKeys.map((key) => {
-              const group = groupedByType[key];
-              const typeInfo = ARTIFACT_TYPE_MAP[key];
+            domains.map((d) => {
+              const typeKeys = TYPE_ORDER.filter((k) => grouped[d][k]?.length);
+              if (!typeKeys.length) return null;
+              const count = typeKeys.reduce((n, k) => n + grouped[d][k].length, 0);
               return (
-                <div key={key}>
-                  <div className="flex items-center gap-2 mb-2">
-                    <span className={`inline-flex px-2 py-0.5 rounded text-[10px] font-semibold uppercase tracking-wide ${typeInfo.badgeBg} ${typeInfo.badgeText}`}>
-                      {typeInfo.label}
-                    </span>
-                    <span className="text-[11px] text-slate-400">{group.length}</span>
+                <div key={d} className="mb-7">
+                  <div className="flex items-baseline gap-2 mb-2 px-3">
+                    <h3 className="text-[11px] font-bold text-slate-700 uppercase tracking-widest">{d}</h3>
+                    <span className="text-[10px] text-slate-400">{count}</span>
                   </div>
-                  <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
-                    {group.map((artifact) => (
-                      <ArtifactCard key={artifact.id} artifact={artifact} />
-                    ))}
-                  </div>
+                  {typeKeys.map((key) => (
+                    <div key={key} className="mb-3">
+                      <div className="flex items-center gap-1.5 px-3 mb-0.5">
+                        <span className={`w-1.5 h-1.5 rounded-full ${ARTIFACT_TYPE_MAP[key].dot}`} />
+                        <span className={`text-[9.5px] font-semibold uppercase tracking-wide ${ARTIFACT_TYPE_MAP[key].chip}`}>
+                          {ARTIFACT_TYPE_MAP[key].label}
+                        </span>
+                      </div>
+                      {grouped[d][key].map((artifact) => (
+                        <ArtifactRow key={artifact.id} artifact={artifact} />
+                      ))}
+                    </div>
+                  ))}
                 </div>
               );
             })
           ) : (
             <div>
-              {(q || activeTagFilter) && (
-                <p className="text-[11px] text-slate-400 mb-3">{sorted.length} result{sorted.length !== 1 ? 's' : ''}</p>
-              )}
-              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
-                {sorted.map((artifact) => (
-                  <ArtifactCard key={artifact.id} artifact={artifact} />
-                ))}
-              </div>
+              <p className="text-[11px] text-slate-400 mb-2 px-3">
+                {sorted.length} result{sorted.length !== 1 ? 's' : ''}
+              </p>
+              {sorted.map((artifact) => (
+                <ArtifactRow key={artifact.id} artifact={artifact} showType />
+              ))}
             </div>
           )}
         </div>
@@ -2953,16 +2898,24 @@ function ArtifactsPanel({
             <div className="flex items-start justify-between gap-3 px-5 py-4 border-b border-slate-100 shrink-0">
               <div className="flex-1 min-w-0">
                 {(() => {
-                  const typeInfo = detectArtifactType(viewingArtifact);
+                  const typeInfo = resolveType(viewingArtifact);
                   return (
-                    <span className={`inline-flex px-2 py-0.5 rounded text-[9px] font-semibold uppercase tracking-wide mb-1 ${typeInfo.badgeBg} ${typeInfo.badgeText}`}>
-                      {typeInfo.label}
-                    </span>
+                    <div className="flex items-center gap-1.5 mb-1">
+                      <span className={`w-1.5 h-1.5 rounded-full ${typeInfo.dot}`} />
+                      <span className={`text-[9px] font-semibold uppercase tracking-wide ${typeInfo.chip}`}>
+                        {typeInfo.label}
+                      </span>
+                      {viewingArtifact.domain === 'personal' && (
+                        <span className="text-[9px] font-semibold uppercase tracking-wide text-slate-400">· Personal</span>
+                      )}
+                    </div>
                   );
                 })()}
                 <h2 className="text-base font-semibold text-slate-900 leading-snug">{viewingArtifact.title}</h2>
-                {viewingArtifact.description && (
-                  <p className="text-sm text-slate-500 mt-0.5 line-clamp-2">{viewingArtifact.description}</p>
+                {(viewingArtifact.summary || viewingArtifact.description) && (
+                  <p className="text-sm text-slate-500 mt-0.5 line-clamp-2">
+                    {viewingArtifact.summary || viewingArtifact.description}
+                  </p>
                 )}
               </div>
               <div className="flex items-center gap-2 shrink-0">

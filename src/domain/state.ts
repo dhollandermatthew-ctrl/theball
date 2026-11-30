@@ -208,9 +208,37 @@ export interface AppState {
     getNoteCount: (id: string) => number;
   }
 
-  // -----------------------------------------------------
-  // Default state
-  // -----------------------------------------------------
+// -----------------------------------------------------
+// Row mappers
+// -----------------------------------------------------
+// saved_artifacts is loaded from Turso on three paths (initial hydrate,
+// resync, refresh). Each used to inline its own mapping, so a column added
+// to one was silently dropped by the other two — which is how type/domain/
+// summary (and filePath/status/version before them) went missing.
+function mapArtifactRow(r: any): SavedArtifact {
+  return {
+    id: r.id,
+    url: r.url || undefined,
+    title: r.title,
+    description: r.description || '',
+    summary: r.summary || undefined,
+    tags: r.tags ? JSON.parse(r.tags) : [],
+    type: (r.type as SavedArtifact['type']) || undefined,
+    domain: (r.domain as SavedArtifact['domain']) || 'work',
+    filePath: r.file_path || r.filePath || undefined,
+    htmlContent: r.html_content || r.htmlContent || undefined,
+    textContent: r.text_content || r.textContent || undefined,
+    fileName: r.file_name || r.fileName || undefined,
+    meta: r.meta ? JSON.parse(r.meta) : undefined,
+    status: (r.status as SavedArtifact['status']) ?? 'active',
+    lastVerified: r.lastVerified || undefined,
+    version: r.version ?? 1,
+    lastViewedAt: r.lastViewedAt || undefined,
+    createdAt: r.createdAt,
+    updatedAt: r.updatedAt || undefined,
+  };
+}
+
 // -----------------------------------------------------
 // Default state
 // -----------------------------------------------------
@@ -1592,27 +1620,7 @@ loadGoals: (goals) =>
       }));
 
       // Build saved artifacts
-      const savedArtifactRecords: SavedArtifact[] = artifactRows.map((r: any) => ({
-        id: r.id,
-        url: r.url || undefined,
-        title: r.title,
-        description: r.description || '',
-        tags: r.tags ? JSON.parse(r.tags) : [],
-        type: r.type || undefined,
-        domain: (r.domain as SavedArtifact['domain']) || 'work',
-        summary: r.summary || undefined,
-        filePath: r.file_path || undefined,
-        htmlContent: r.html_content || undefined,
-        textContent: r.text_content || undefined,
-        fileName: r.file_name || r.fileName || undefined,
-        meta: r.meta ? JSON.parse(r.meta) : undefined,
-        status: (r.status as SavedArtifact['status']) ?? 'active',
-        lastVerified: r.lastVerified || undefined,
-        version: r.version ?? 1,
-        lastViewedAt: r.lastViewedAt || undefined,
-        createdAt: r.createdAt,
-        updatedAt: r.updatedAt || undefined,
-      }));
+      const savedArtifactRecords: SavedArtifact[] = artifactRows.map(mapArtifactRow);
 
       // Data-loss guard: if Turso returns 0 docs but localStorage had some,
       // trust localStorage and re-enqueue inserts so Turso gets populated.
@@ -1854,18 +1862,7 @@ loadGoals: (goals) =>
               urls: r.urls ? JSON.parse(r.urls) : [],
               attachments: r.attachments ? JSON.parse(r.attachments) : [],
             })) as Task[];
-            state.savedArtifacts = artifacts.map((r: any) => ({
-              id: r.id,
-              url: r.url ?? undefined,
-              title: r.title,
-              description: r.description,
-              tags: r.tags ? JSON.parse(r.tags) : [],
-              fileName: r.fileName ?? undefined,
-              meta: r.meta ? JSON.parse(r.meta) : undefined,
-              lastViewedAt: r.lastViewedAt ?? undefined,
-              createdAt: r.createdAt,
-              updatedAt: r.updatedAt ?? undefined,
-            }));
+            state.savedArtifacts = artifacts.map(mapArtifactRow);
             state.productKnowledge = knowledge.map((r: any) => ({
               id: r.id,
               title: r.title,
@@ -2016,13 +2013,7 @@ export async function refreshFromTurso(): Promise<void> {
         speakerNames: r.speakerNames ? JSON.parse(r.speakerNames) : undefined,
         status: r.status as TranscriptRecord['status'], createdAt: r.createdAt,
       }));
-      s.savedArtifacts = artifactRows.map((r: any) => ({
-        id: r.id, url: r.url || undefined, title: r.title,
-        description: r.description || '', tags: r.tags ? JSON.parse(r.tags) : [],
-        fileName: r.file_name || r.fileName || undefined,
-        meta: r.meta ? JSON.parse(r.meta) : undefined,
-        createdAt: r.createdAt, updatedAt: r.updatedAt || undefined,
-      }));
+      s.savedArtifacts = artifactRows.map(mapArtifactRow);
       s.stakeholderProfiles = stakeholderRows.map((r: any) => ({
         id: r.id, name: r.name, role: r.role, company: r.company ?? undefined,
         avatarColor: r.avatarColor, influence: r.influence as StakeholderProfile['influence'],
