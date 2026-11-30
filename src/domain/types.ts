@@ -252,8 +252,9 @@
     title: string;
     description: string;
     tags: string[];
-    htmlContent?: string; // Full HTML for in-app rendering
-    textContent?: string; // Stripped text for search
+    filePath?: string; // Absolute path on disk: ~/Documents/The Ball/Artifacts/
+    htmlContent?: string; // Legacy: HTML stored in DB (prefer filePath going forward)
+    textContent?: string; // Stripped text for search/RAG
     fileName?: string; // Original filename
     meta?: ArtifactMeta; // Structured metadata written by /understand
 

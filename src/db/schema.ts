@@ -258,7 +258,8 @@ export const savedArtifacts = sqliteTable("saved_artifacts", {
   title: text("title").notNull(),
   description: text("description").notNull().default(""),
   tags: text("tags").notNull().default("[]"), // JSON array of strings
-  htmlContent: text("html_content"), // Full HTML file content
+  filePath: text("file_path"), // Absolute path on disk: ~/Documents/The Ball/Artifacts/
+  htmlContent: text("html_content"), // Legacy: HTML stored in DB (prefer filePath going forward)
   textContent: text("text_content"), // Stripped plain text for search/RAG
   fileName: text("file_name"), // Original filename
   meta: text("meta"), // JSON: { type, topic, anchorDecision, position, score, sourceProject, sourceCommand }

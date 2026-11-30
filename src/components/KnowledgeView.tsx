@@ -2630,6 +2630,8 @@ function ArtifactsPanel({
   const [flashId, setFlashId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [viewingArtifact, setViewingArtifact] = useState<SavedArtifact | null>(null);
+  const [viewingHtml, setViewingHtml] = useState<string | null>(null);
+  const [viewingLoading, setViewingLoading] = useState(false);
 
   const openInWindow = async (artifact: SavedArtifact) => {
     if (!artifact.url) return;
@@ -2656,11 +2658,28 @@ function ArtifactsPanel({
     }
   };
 
-  const handleCardClick = (artifact: SavedArtifact) => {
+  const handleCardClick = async (artifact: SavedArtifact) => {
     setViewingArtifact(artifact);
+    setViewingHtml(null);
     onView(artifact.id);
     setFlashId(artifact.id);
     setTimeout(() => setFlashId(null), 300);
+
+    // Load HTML from disk if filePath is set
+    if (artifact.filePath) {
+      setViewingLoading(true);
+      try {
+        const bytes: number[] = await invoke('read_knowledge_file', { path: artifact.filePath });
+        const html = new TextDecoder().decode(new Uint8Array(bytes));
+        setViewingHtml(html);
+      } catch {
+        setViewingHtml(null);
+      } finally {
+        setViewingLoading(false);
+      }
+    } else if (artifact.htmlContent) {
+      setViewingHtml(artifact.htmlContent);
+    }
   };
 
   const handleCopyId = (e: React.MouseEvent, id: string) => {
@@ -2924,7 +2943,7 @@ function ArtifactsPanel({
 
       {/* In-app artifact viewer */}
       {viewingArtifact && (
-        <div className="fixed inset-0 z-[200] flex" onClick={() => setViewingArtifact(null)}>
+        <div className="fixed inset-0 z-[200] flex" onClick={() => { setViewingArtifact(null); setViewingHtml(null); }}>
           <div className="flex-1 bg-black/40 backdrop-blur-sm" />
           <div
             className="w-[72%] max-w-5xl h-full bg-white flex flex-col shadow-2xl"
@@ -2968,7 +2987,7 @@ function ArtifactsPanel({
                   </button>
                 )}
                 <button
-                  onClick={() => setViewingArtifact(null)}
+                  onClick={() => { setViewingArtifact(null); setViewingHtml(null); }}
                   className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 transition-colors"
                 >
                   <X size={16} />
@@ -2978,9 +2997,13 @@ function ArtifactsPanel({
 
             {/* Viewer body */}
             <div className="flex-1 overflow-hidden">
-              {viewingArtifact.htmlContent ? (
+              {viewingLoading ? (
+                <div className="h-full flex items-center justify-center">
+                  <Loader2 size={24} className="text-indigo-400 animate-spin" />
+                </div>
+              ) : viewingHtml ? (
                 <iframe
-                  srcDoc={viewingArtifact.htmlContent}
+                  srcDoc={viewingHtml}
                   className="w-full h-full border-0"
                   sandbox="allow-scripts allow-same-origin"
                   title={viewingArtifact.title}

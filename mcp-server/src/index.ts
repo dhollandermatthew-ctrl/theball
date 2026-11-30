@@ -6,8 +6,9 @@ import {
 } from '@modelcontextprotocol/sdk/types.js';
 import { createClient } from '@libsql/client';
 import { config } from 'dotenv';
-import { resolve, dirname } from 'path';
+import { resolve, dirname, join } from 'path';
 import { fileURLToPath } from 'url';
+import { writeFileSync, mkdirSync } from 'fs';
 
 // Load .env from the project root (one level up from mcp-server/)
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -351,6 +352,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
           description: { type: 'string' },
           url: { type: 'string', description: 'claude.ai artifact URL — used as the upsert key' },
           fileName: { type: 'string', description: 'Suggested filename (e.g. "rezolve-overview.html")' },
+          htmlContent: { type: 'string', description: 'Full HTML content of the artifact — saved to ~/Documents/The Ball/Artifacts/ on disk (not stored in DB)' },
           tags: {
             type: 'array',
             items: { type: 'string' },
@@ -385,6 +387,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
           description: { type: 'string' },
           url: { type: 'string' },
           fileName: { type: 'string' },
+          htmlContent: { type: 'string', description: 'Updated HTML content — overwrites the file on disk' },
           tags: { type: 'array', items: { type: 'string' } },
           status: { type: 'string', enum: ['active', 'stale', 'archived'], description: 'Lifecycle status' },
           mark_verified: { type: 'boolean', description: 'If true, stamps lastVerified with today\'s date' },
@@ -896,34 +899,47 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 
       // ── create_artifact ─────────────────────────
       case 'create_artifact': {
-        const { title, description = '', url, fileName, tags = [], meta } = args as any;
+        const { title, description = '', url, fileName, htmlContent, tags = [], meta } = args as any;
 
         // Upsert-by-url: if a row already has this url, update it instead
         if (url) {
           const existing = await db.execute({
-            sql: `SELECT id FROM saved_artifacts WHERE url = ? LIMIT 1`,
+            sql: `SELECT id, file_path FROM saved_artifacts WHERE url = ? LIMIT 1`,
             args: [url],
           });
           if (existing.rows.length) {
             const existingId = (existing.rows[0] as any).id;
+            const existingFilePath = (existing.rows[0] as any).file_path;
             const now = new Date().toISOString();
+
+            let filePath = existingFilePath;
+            if (htmlContent) {
+              filePath = saveArtifactToDisk(existingId, fileName || (existingFilePath ? existingFilePath.split('/').pop() : undefined), htmlContent);
+            }
+
             await db.execute({
-              sql: `UPDATE saved_artifacts SET title=?, description=?, tags=?, file_name=?, meta=?, updatedAt=? WHERE id=?`,
-              args: [title, description, JSON.stringify(tags), fileName ?? null, meta ? JSON.stringify(meta) : null, now, existingId],
+              sql: `UPDATE saved_artifacts SET title=?, description=?, tags=?, file_name=?, file_path=?, meta=?, updatedAt=? WHERE id=?`,
+              args: [title, description, JSON.stringify(tags), fileName ?? null, filePath ?? null, meta ? JSON.stringify(meta) : null, now, existingId],
             });
-            return text(JSON.stringify({ id: existingId, action: 'updated' }));
+            return text(JSON.stringify({ id: existingId, action: 'updated', filePath: filePath ?? null }));
           }
         }
 
         // Insert new
         const id = `artifact-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
         const now = new Date().toISOString();
+
+        let filePath: string | null = null;
+        if (htmlContent) {
+          filePath = saveArtifactToDisk(id, fileName, htmlContent);
+        }
+
         await db.execute({
-          sql: `INSERT INTO saved_artifacts (id, url, title, description, tags, file_name, meta, createdAt, updatedAt) VALUES (?,?,?,?,?,?,?,?,?)`,
-          args: [id, url ?? null, title, description, JSON.stringify(tags), fileName ?? null, meta ? JSON.stringify(meta) : null, now, now],
+          sql: `INSERT INTO saved_artifacts (id, url, title, description, tags, file_name, file_path, meta, createdAt, updatedAt) VALUES (?,?,?,?,?,?,?,?,?,?)`,
+          args: [id, url ?? null, title, description, JSON.stringify(tags), fileName ?? null, filePath, meta ? JSON.stringify(meta) : null, now, now],
         });
 
-        return text(JSON.stringify({ id, action: 'created' }));
+        return text(JSON.stringify({ id, action: 'created', filePath }));
       }
 
       // ── update_artifact ─────────────────────────
@@ -943,6 +959,18 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         if (updates.status !== undefined) { fields.push('status=?'); params.push(updates.status); }
         if (updates.mark_verified) { fields.push('lastVerified=?'); params.push(today()); }
 
+        // Write HTML to disk if provided, store path in DB
+        let filePath: string | undefined;
+        if (updates.htmlContent) {
+          // Fetch existing file_name to reuse filename if not changing it
+          const existing = await db.execute({ sql: `SELECT file_name, file_path FROM saved_artifacts WHERE id=?`, args: [id] });
+          const existingRow = existing.rows[0] as any;
+          const resolvedFileName = updates.fileName || (existingRow?.file_name) || undefined;
+          filePath = saveArtifactToDisk(id, resolvedFileName, updates.htmlContent);
+          fields.push('file_path=?');
+          params.push(filePath);
+        }
+
         if (!fields.length) return text('Nothing to update');
 
         fields.push('updatedAt=?', 'version=COALESCE(version,1)+1');
@@ -954,7 +982,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           args: params,
         });
 
-        return text(JSON.stringify({ id, action: 'updated', fields: fields.filter(f => !f.startsWith('updatedAt')) }));
+        return text(JSON.stringify({ id, action: 'updated', filePath: filePath ?? null, fields: fields.filter(f => !f.startsWith('updatedAt') && !f.startsWith('version')) }));
       }
 
       default:
@@ -971,6 +999,16 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 // ─────────────────────────────────────────────
 // HELPERS
 // ─────────────────────────────────────────────
+function saveArtifactToDisk(id: string, fileName: string | undefined, htmlContent: string): string {
+  const home = process.env.HOME || '';
+  const dir = join(home, 'Documents', 'The Ball', 'Artifacts');
+  mkdirSync(dir, { recursive: true });
+  const filename = fileName || `${id}.html`;
+  const filePath = join(dir, filename);
+  writeFileSync(filePath, htmlContent, 'utf8');
+  return filePath;
+}
+
 function text(t: string) {
   return { content: [{ type: 'text' as const, text: t }] };
 }

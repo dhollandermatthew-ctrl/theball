@@ -1078,6 +1078,7 @@ loadGoals: (goals) =>
               title: artifact.title,
               description: artifact.description,
               tags: JSON.stringify(artifact.tags),
+              filePath: artifact.filePath ?? null,
               fileName: artifact.fileName ?? null,
               meta: artifact.meta ? JSON.stringify(artifact.meta) : null,
               status: artifact.status ?? 'active',
@@ -1392,6 +1393,7 @@ loadGoals: (goals) =>
       // Add new artifact columns if missing (added in v0.1.59)
       try { await client.execute("ALTER TABLE saved_artifacts ADD COLUMN html_content TEXT"); } catch (_) {}
       try { await client.execute("ALTER TABLE saved_artifacts ADD COLUMN text_content TEXT"); } catch (_) {}
+      try { await client.execute("ALTER TABLE saved_artifacts ADD COLUMN file_path TEXT"); } catch (_) {}
       try { await client.execute("ALTER TABLE saved_artifacts ADD COLUMN file_name TEXT"); } catch (_) {}
       try { await client.execute("ALTER TABLE saved_artifacts ADD COLUMN updatedAt TEXT"); } catch (_) {}
       try { await client.execute("ALTER TABLE saved_artifacts ADD COLUMN lastViewedAt TEXT"); } catch (_) {}
@@ -1589,6 +1591,7 @@ loadGoals: (goals) =>
         title: r.title,
         description: r.description || '',
         tags: r.tags ? JSON.parse(r.tags) : [],
+        filePath: r.file_path || undefined,
         htmlContent: r.html_content || undefined,
         textContent: r.text_content || undefined,
         fileName: r.file_name || r.fileName || undefined,

@@ -222,6 +222,32 @@ async fn save_attachment(app: tauri::AppHandle, task_id: String, filename: Strin
 }
 
 // -------------------------------------------------------------
+// Artifact file storage: ~/Documents/The Ball/Artifacts/
+// -------------------------------------------------------------
+
+fn artifacts_dir() -> Result<std::path::PathBuf, String> {
+    let home = std::env::var("HOME").map_err(|e| format!("HOME env not set: {}", e))?;
+    let dir = std::path::PathBuf::from(&home)
+        .join("Documents")
+        .join("The Ball")
+        .join("Artifacts");
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| format!("Failed to create Artifacts dir: {}", e))?;
+    Ok(dir)
+}
+
+#[tauri::command]
+fn save_artifact_file(filename: String, content: String) -> Result<String, String> {
+    let dir = artifacts_dir()?;
+    let desired = dir.join(&filename);
+
+    // Overwrite if file already exists (artifact updates should replace)
+    std::fs::write(&desired, content.as_bytes())
+        .map_err(|e| format!("Failed to write artifact file: {}", e))?;
+    Ok(desired.to_string_lossy().to_string())
+}
+
+// -------------------------------------------------------------
 // Claude Code slash command sync: writes to ~/.claude/commands/
 // -------------------------------------------------------------
 #[tauri::command]
@@ -262,6 +288,7 @@ fn main() {
             delete_knowledge_file,
             open_knowledge_file,
             save_attachment,
+            save_artifact_file,
             write_claude_command
         ])
         .run(tauri::generate_context!())
