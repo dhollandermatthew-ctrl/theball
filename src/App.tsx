@@ -269,6 +269,8 @@ function App() {
           <HealthView />
         ) : currentView === "product-knowledge" ? (
           <KnowledgeView />
+        ) : currentView === "personal" ? (
+          <KnowledgeView domain="personal" />
         ) : currentView === "transcripts" ? (
           <TranscriptsView />
         ) : currentView === "talk-tracks" ? (

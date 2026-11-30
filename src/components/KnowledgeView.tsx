@@ -781,11 +781,14 @@ function ReadingMode({ item, onClose, onEdit, onDelete }: ReadingModeProps) {
 
 // ── main view ─────────────────────────────────────────────────────────────────
 
-export const KnowledgeView: React.FC = () => (
-  <KnowledgeErrorBoundary><KnowledgeViewInner /></KnowledgeErrorBoundary>
+// `domain: 'personal'` renders the Personal view: the same library machinery,
+// scoped to personal artifacts only. Commands and documents have no domain, so
+// that view shows artifacts alone.
+export const KnowledgeView: React.FC<{ domain?: 'work' | 'personal' }> = ({ domain = 'work' }) => (
+  <KnowledgeErrorBoundary><KnowledgeViewInner domain={domain} /></KnowledgeErrorBoundary>
 );
 
-const KnowledgeViewInner: React.FC = () => {
+const KnowledgeViewInner: React.FC<{ domain: 'work' | 'personal' }> = ({ domain }) => {
   const productKnowledge = useAppStore((s) => s.productKnowledge);
   const addKnowledgeItem = useAppStore((s) => s.addKnowledgeItem);
   const updateKnowledgeItem = useAppStore((s) => s.updateKnowledgeItem);
@@ -806,7 +809,11 @@ const KnowledgeViewInner: React.FC = () => {
   const touchArtifactViewed = useAppStore((s) => s.touchArtifactViewed);
   const deleteSavedArtifact = useAppStore((s) => s.deleteSavedArtifact);
 
-  const [activeTab, setActiveTab] = useState<'documents' | 'commands' | 'created'>('commands');
+  const isPersonal = domain === 'personal';
+  const workArtifactCount = savedArtifacts.filter((a) => a.domain !== 'personal').length;
+  const [activeTab, setActiveTab] = useState<'documents' | 'commands' | 'created'>(
+    isPersonal ? 'created' : 'commands',
+  );
   const [showAddArtifactModal, setShowAddArtifactModal] = useState(false);
   const [editingArtifact, setEditingArtifact] = useState<SavedArtifact | null>(null);
   const [replacingArtifact, setReplacingArtifact] = useState<SavedArtifact | null>(null);
@@ -1178,8 +1185,8 @@ const KnowledgeViewInner: React.FC = () => {
         {/* Header */}
         <div className="px-6 pt-6 pb-4 border-b border-slate-100">
           <div className="flex items-center justify-between mb-4">
-            <h1 className="text-2xl font-bold text-slate-800">Library</h1>
-            <div className="flex gap-1 bg-slate-100 rounded-lg p-1">
+            <h1 className="text-2xl font-bold text-slate-800">{isPersonal ? 'Personal' : 'Library'}</h1>
+            <div className={`flex gap-1 bg-slate-100 rounded-lg p-1 ${isPersonal ? 'hidden' : ''}`}>
               <button
                 onClick={() => setActiveTab('documents')}
                 className={`px-4 py-1.5 rounded-md text-sm font-medium transition-colors ${
@@ -1202,7 +1209,8 @@ const KnowledgeViewInner: React.FC = () => {
                   activeTab === 'created' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'
                 }`}
               >
-                Artifacts{savedArtifacts.length > 0 ? ` (${savedArtifacts.length})` : ''}
+                {/* Count the work ones only — personal lives in its own view */}
+                Artifacts{workArtifactCount > 0 ? ` (${workArtifactCount})` : ''}
               </button>
             </div>
           </div>
@@ -1313,6 +1321,7 @@ const KnowledgeViewInner: React.FC = () => {
           {activeTab === 'created' ? (
             <ArtifactsPanel
               artifacts={savedArtifacts}
+              domain={domain}
               onAdd={() => { setEditingArtifact(null); setShowAddArtifactModal(true); }}
               onEdit={(a) => { setEditingArtifact(a); setShowAddArtifactModal(true); }}
               onDelete={(id) => deleteSavedArtifact(id)}
@@ -2591,6 +2600,9 @@ const ARTIFACT_TYPE_MAP: Record<string, ArtifactTypeInfo> = {
 
 const TYPE_ORDER = Object.keys(ARTIFACT_TYPE_MAP);
 
+// Artifacts with no topic yet still have to land somewhere visible.
+const UNFILED = 'Unfiled';
+
 // The MCP enforces `type` on write, so trust it. Artifacts saved before that
 // landed fall back to the old meta blob, then to Other.
 function resolveTypeKey(artifact: SavedArtifact): string {
@@ -2614,6 +2626,7 @@ function cardLine(artifact: SavedArtifact): string | undefined {
 
 function ArtifactsPanel({
   artifacts,
+  domain = 'work',
   onAdd,
   onEdit,
   onDelete,
@@ -2621,6 +2634,9 @@ function ArtifactsPanel({
   onView,
 }: {
   artifacts: SavedArtifact[];
+  // Work and personal are separate headspaces, so each gets its own view
+  // rather than one list where personal sits under thirteen work rows.
+  domain?: 'work' | 'personal';
   onAdd: () => void;
   onEdit: (a: SavedArtifact) => void;
   onDelete: (id: string) => void;
@@ -2635,6 +2651,40 @@ function ArtifactsPanel({
   const [viewingArtifact, setViewingArtifact] = useState<SavedArtifact | null>(null);
   const [viewingHtml, setViewingHtml] = useState<string | null>(null);
   const [viewingLoading, setViewingLoading] = useState(false);
+
+  // Hover preview. Titles and one summary line only go so far when half the
+  // library is a wall of V4 documents — seeing the page is how you tell them
+  // apart. Only ever ONE preview is mounted (these run to 1.6MB), and it loads
+  // after a short dwell so sweeping the list doesn't read sixteen files.
+  const [preview, setPreview] = useState<{ id: string; html: string } | null>(null);
+  const hoverTimer = useRef<number | null>(null);
+  const hoverSeq = useRef(0);
+
+  const cancelHover = () => {
+    if (hoverTimer.current !== null) { window.clearTimeout(hoverTimer.current); hoverTimer.current = null; }
+    hoverSeq.current += 1; // invalidate any read already in flight
+    setPreview(null);
+  };
+
+  const startHover = (artifact: SavedArtifact) => {
+    cancelHover();
+    if (!artifact.filePath && !artifact.htmlContent) return; // nothing to render
+    const seq = hoverSeq.current;
+    hoverTimer.current = window.setTimeout(async () => {
+      let html = artifact.htmlContent || null;
+      if (!html && artifact.filePath) {
+        try {
+          const bytes: number[] = await invoke('read_knowledge_file', { path: artifact.filePath });
+          html = new TextDecoder().decode(new Uint8Array(bytes));
+        } catch { return; }
+      }
+      // The pointer moved on while we were reading — drop it.
+      if (!html || seq !== hoverSeq.current) return;
+      setPreview({ id: artifact.id, html });
+    }, 450);
+  };
+
+  useEffect(() => () => { if (hoverTimer.current !== null) window.clearTimeout(hoverTimer.current); }, []);
 
   const openInWindow = async (artifact: SavedArtifact) => {
     if (!artifact.url) return;
@@ -2717,11 +2767,14 @@ function ArtifactsPanel({
   };
 
   // Collect all unique tags across all artifacts for filter chips
-  const allTags = Array.from(new Set(artifacts.flatMap((a) => a.tags))).sort();
+  // Everything below works within this view's domain, tag chips included —
+  // offering a work tag in the personal view would filter to nothing.
+  const inDomain = artifacts.filter((a) => (a.domain === 'personal' ? 'personal' : 'work') === domain);
+  const allTags = Array.from(new Set(inDomain.flatMap((a) => a.tags))).sort();
 
   // Keyword + tag filter
   const q = searchQuery.toLowerCase().trim();
-  const filtered = artifacts.filter((a) => {
+  const filtered = inDomain.filter((a) => {
     if (activeTagFilter && !a.tags.includes(activeTagFilter)) return false;
     if (!q) return true;
     const hay = [a.title, a.description, a.tags.join(' '), a.fileName || '', a.meta?.topic || ''].join(' ').toLowerCase();
@@ -2735,16 +2788,22 @@ function ArtifactsPanel({
     return bv - av;
   });
 
-  // Group remaining by type for the main grid
-  // Domain is the top-level split (work vs personal are separate headspaces),
-  // type groups within it. Searching flattens both.
-  const domains: Array<'work' | 'personal'> = ['work', 'personal'];
-  const grouped: Record<string, Record<string, SavedArtifact[]>> = { work: {}, personal: {} };
+  // Shelve by topic — what the artifact is ABOUT. You go looking for "the
+  // Meridian one", never "the handoff one", so subject is the shelf and type
+  // stays as the coloured dot. Searching flattens the shelves.
+  // Domain never appears here: each domain is its own view.
+  const grouped: Record<string, SavedArtifact[]> = {};
   for (const a of sorted) {
-    const d = a.domain === 'personal' ? 'personal' : 'work';
-    const key = resolveTypeKey(a);
-    (grouped[d][key] ||= []).push(a);
+    const key = (a.topic || '').trim() || UNFILED;
+    (grouped[key] ||= []).push(a);
   }
+  // Biggest shelf first, alphabetical to break ties, Unfiled always last so
+  // it reads as a to-do rather than a category.
+  const topicKeys = Object.keys(grouped).sort((a, b) => {
+    if (a === UNFILED) return 1;
+    if (b === UNFILED) return -1;
+    return grouped[b].length - grouped[a].length || a.localeCompare(b);
+  });
   const showGrouped = !activeTagFilter && !q;
 
   // One row per artifact. Title carries the scan; everything else is quiet.
@@ -2758,6 +2817,8 @@ function ArtifactsPanel({
     return (
       <div
         onClick={() => handleCardClick(artifact)}
+        onMouseEnter={() => startHover(artifact)}
+        onMouseLeave={cancelHover}
         className={`group flex items-center gap-3 pl-3 pr-2.5 py-2 rounded-lg cursor-pointer border transition-colors
           ${isFlashing ? 'border-indigo-300 bg-indigo-50/60' : 'border-transparent hover:border-slate-200 hover:bg-slate-50'}
         `}
@@ -2870,32 +2931,23 @@ function ArtifactsPanel({
       ) : (
         <div className="flex-1 overflow-y-auto pb-4 max-w-3xl">
           {showGrouped ? (
-            domains.map((d) => {
-              const typeKeys = TYPE_ORDER.filter((k) => grouped[d][k]?.length);
-              if (!typeKeys.length) return null;
-              const count = typeKeys.reduce((n, k) => n + grouped[d][k].length, 0);
-              return (
-                <div key={d} className="mb-7">
-                  <div className="flex items-baseline gap-2 mb-2 px-3">
-                    <h3 className="text-[11px] font-bold text-slate-700 uppercase tracking-widest">{d}</h3>
-                    <span className="text-[10px] text-slate-400">{count}</span>
-                  </div>
-                  {typeKeys.map((key) => (
-                    <div key={key} className="mb-3">
-                      <div className="flex items-center gap-1.5 px-3 mb-0.5">
-                        <span className={`w-1.5 h-1.5 rounded-full ${ARTIFACT_TYPE_MAP[key].dot}`} />
-                        <span className={`text-[9.5px] font-semibold uppercase tracking-wide ${ARTIFACT_TYPE_MAP[key].chip}`}>
-                          {ARTIFACT_TYPE_MAP[key].label}
-                        </span>
-                      </div>
-                      {grouped[d][key].map((artifact) => (
-                        <ArtifactRow key={artifact.id} artifact={artifact} />
-                      ))}
-                    </div>
-                  ))}
+            topicKeys.map((topic) => (
+              <div key={topic} className="mb-6">
+                <div className="flex items-baseline gap-2 mb-1 px-3">
+                  <h3
+                    className={`text-[11px] font-bold uppercase tracking-widest ${
+                      topic === UNFILED ? 'text-slate-400' : 'text-slate-700'
+                    }`}
+                  >
+                    {topic}
+                  </h3>
+                  <span className="text-[10px] text-slate-400 tabular-nums">{grouped[topic].length}</span>
                 </div>
-              );
-            })
+                {grouped[topic].map((artifact) => (
+                  <ArtifactRow key={artifact.id} artifact={artifact} showType />
+                ))}
+              </div>
+            ))
           ) : (
             <div>
               <p className="text-[11px] text-slate-400 mb-2 px-3">
@@ -2906,6 +2958,25 @@ function ArtifactsPanel({
               ))}
             </div>
           )}
+        </div>
+      )}
+
+      {/* Hover preview — a scaled render of the real page, pointer-events off
+          so it never swallows the click that opens it. Hidden while the full
+          viewer is up, where it would just be a worse copy of what's on screen. */}
+      {preview && !viewingArtifact && (
+        <div className="fixed right-6 top-1/2 -translate-y-1/2 z-[150] pointer-events-none">
+          <div className="w-[300px] h-[380px] rounded-xl border border-slate-200 bg-white shadow-2xl overflow-hidden">
+            <iframe
+              key={preview.id}
+              srcDoc={preview.html}
+              sandbox="allow-same-origin"
+              title="Artifact preview"
+              tabIndex={-1}
+              className="origin-top-left border-0"
+              style={{ width: 1200, height: 1520, transform: 'scale(0.25)' }}
+            />
+          </div>
         </div>
       )}
 

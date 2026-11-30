@@ -263,6 +263,10 @@
     tags: string[];
     type?: ArtifactType;
     domain?: ArtifactDomain;
+    // What the artifact is ABOUT — the shelf it sits on in the library
+    // ("Retail CC — V4", "Rezolve Labs", "Career"). Type is the shape, topic
+    // is the subject, and subject is how you actually go looking for one.
+    topic?: string;
     filePath?: string; // Absolute path on disk: ~/Documents/Claude/Projects/Me & My Work/13. Artifacts/
     htmlContent?: string; // Legacy: HTML stored in DB (prefer filePath going forward)
     textContent?: string; // Stripped text for search/RAG

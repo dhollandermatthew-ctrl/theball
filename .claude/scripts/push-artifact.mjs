@@ -47,11 +47,12 @@ const description = getArg('description') || '';
 const summary = getArg('summary') || null;
 const type = getArg('type') || 'other';
 const domain = getArg('domain') || 'work';
+const topic = getArg('topic') || null;
 const tagsRaw = getArg('tags') || '';
 const htmlFile = getArg('html-file');
 
 if (!url || !title) {
-  console.error('Usage: push-artifact.mjs --url <url> --title <title> --type <type> [--domain work|personal] [--summary <=120 chars] [--description <desc>] [--tags <tag1,tag2>] [--html-file <path>]');
+  console.error('Usage: push-artifact.mjs --url <url> --title <title> --type <type> [--domain work|personal] [--topic "<subject shelf>"] [--summary <=120 chars] [--description <desc>] [--tags <tag1,tag2>] [--html-file <path>]');
   process.exit(1);
 }
 if (!ARTIFACT_TYPES.includes(type)) {
@@ -112,18 +113,26 @@ const client = createClient({ url: dbUrl, authToken });
 const id = Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
 const createdAt = new Date().toISOString();
 
+// Personal artifacts are Matthew's own, so their content may live in the
+// database where he can get at it later. Work artifacts are company material:
+// path only, content stays on this machine. Never widen this condition.
+const storeContent = domain === 'personal' && filePath;
+const htmlForDb = storeContent ? readFileSync(filePath, 'utf8') : null;
+
 await client.execute({
   sql: `INSERT INTO saved_artifacts
-          (id, url, title, description, summary, type, domain, tags, file_path, file_name, createdAt)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  args: [id, url, title, description, summary, type, domain, tags, filePath, fileName, createdAt],
+          (id, url, title, description, summary, type, domain, topic, tags, file_path, file_name, html_content, createdAt)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  args: [id, url, title, description, summary, type, domain, topic, tags, filePath, fileName, htmlForDb, createdAt],
 });
 
 console.log(`✓ Saved: "${title}"  [${type} · ${domain}]`);
 console.log(`  ID: ${id}`);
 if (filePath) {
   console.log(`  HTML: ${Math.round(readFileSync(filePath, 'utf8').length / 1024)}KB → ${filePath}`);
-  console.log(`  Turso holds the path only — the content stays on this machine.`);
+  console.log(storeContent
+    ? `  Personal artifact — content also stored in Turso so it travels with you.`
+    : `  Turso holds the path only — the content stays on this machine.`);
 } else {
   console.log(`  HTML: not captured — the artifact will open in a window instead of inline.`);
 }

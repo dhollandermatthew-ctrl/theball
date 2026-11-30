@@ -359,6 +359,10 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
             enum: ['work', 'personal'],
             description: 'Orthogonal to type — a decision can be work or personal. Defaults to work.',
           },
+          topic: {
+            type: 'string',
+            description: 'What the artifact is ABOUT — the shelf it sits on in the library, e.g. "Retail CC — V4", "Rezolve Labs", "Career". Reuse an existing topic wherever one fits; a new topic should be a lasting area of work, not a one-off. Omit and it lands under Unfiled.',
+          },
           summary: { type: 'string', description: 'Max 120 chars. One line shown on the library card. Longer prose goes in description.' },
           description: { type: 'string', description: 'Long-form. Used for search and RAG, not shown on the card.' },
           url: { type: 'string', description: 'claude.ai artifact URL — used as the upsert key' },
@@ -400,6 +404,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
             enum: ['understand', 'breakdown', 'handoff', 'prep', 'overview', 'decision', 'reference', 'other'],
           },
           domain: { type: 'string', enum: ['work', 'personal'] },
+          topic: { type: 'string', description: 'Subject shelf, e.g. "Retail CC — V4".' },
           summary: { type: 'string', description: 'Max 120 chars — the card line.' },
           description: { type: 'string', description: 'Long-form, for search/RAG.' },
           url: { type: 'string' },
@@ -867,7 +872,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 
         const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
         const rows = await db.execute({
-          sql: `SELECT id, url, title, description, summary, tags, type, domain, file_name, meta, createdAt, updatedAt FROM saved_artifacts ${where} ORDER BY createdAt DESC LIMIT ?`,
+          sql: `SELECT id, url, title, description, summary, tags, type, domain, topic, file_name, meta, createdAt, updatedAt FROM saved_artifacts ${where} ORDER BY createdAt DESC LIMIT ?`,
           args: [...params, limit],
         });
 
@@ -880,6 +885,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           tags: r.tags ? JSON.parse(r.tags) : [],
           type: r.type,
           domain: r.domain,
+          topic: r.topic,
           fileName: r.file_name,
           meta: r.meta ? JSON.parse(r.meta) : undefined,
           createdAt: r.createdAt,
@@ -919,7 +925,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 
       // ── create_artifact ─────────────────────────
       case 'create_artifact': {
-        const { title: rawTitle, description = '', summary, url, fileName, htmlContent, tags = [], meta } = args as any;
+        const { title: rawTitle, description = '', summary, url, fileName, htmlContent, tags = [], meta, topic } = args as any;
         let { type, domain } = args as any;
 
         const { title, notes } = normalizeArtifactTitle(rawTitle);
@@ -945,8 +951,8 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
             }
 
             await db.execute({
-              sql: `UPDATE saved_artifacts SET title=?, description=?, summary=?, tags=?, type=?, domain=?, file_name=?, file_path=?, meta=?, updatedAt=? WHERE id=?`,
-              args: [title, description, cleanSummary ?? null, JSON.stringify(tags), type ?? null, domain, fileName ?? null, filePath ?? null, meta ? JSON.stringify(meta) : null, now, existingId],
+              sql: `UPDATE saved_artifacts SET title=?, description=?, summary=?, tags=?, type=?, domain=?, topic=?, file_name=?, file_path=?, meta=?, updatedAt=? WHERE id=?`,
+              args: [title, description, cleanSummary ?? null, JSON.stringify(tags), type ?? null, domain, topic ?? null, fileName ?? null, filePath ?? null, meta ? JSON.stringify(meta) : null, now, existingId],
             });
             return text(JSON.stringify({ id: existingId, action: 'updated', title, filePath: filePath ?? null, notes }));
           }
@@ -962,8 +968,8 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         }
 
         await db.execute({
-          sql: `INSERT INTO saved_artifacts (id, url, title, description, summary, tags, type, domain, file_name, file_path, meta, createdAt, updatedAt) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-          args: [id, url ?? null, title, description, cleanSummary ?? null, JSON.stringify(tags), type ?? null, domain, fileName ?? null, filePath, meta ? JSON.stringify(meta) : null, now, now],
+          sql: `INSERT INTO saved_artifacts (id, url, title, description, summary, tags, type, domain, topic, file_name, file_path, meta, createdAt, updatedAt) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+          args: [id, url ?? null, title, description, cleanSummary ?? null, JSON.stringify(tags), type ?? null, domain, topic ?? null, fileName ?? null, filePath, meta ? JSON.stringify(meta) : null, now, now],
         });
 
         return text(JSON.stringify({ id, action: 'created', title, filePath, notes }));
@@ -985,6 +991,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         }
         if (updates.type !== undefined) { fields.push('type=?'); params.push(validateType(updates.type) ?? null); }
         if (updates.domain !== undefined) { fields.push('domain=?'); params.push(validateDomain(updates.domain) ?? 'work'); }
+        if (updates.topic !== undefined) { fields.push('topic=?'); params.push(String(updates.topic).trim() || null); }
         if (updates.summary !== undefined) { fields.push('summary=?'); params.push(validateSummary(updates.summary) ?? null); }
         if (updates.description !== undefined) { fields.push('description=?'); params.push(updates.description); }
         if (updates.url !== undefined) { fields.push('url=?'); params.push(updates.url); }
@@ -1170,6 +1177,7 @@ async function ensureSchema() {
   try { await db.execute("ALTER TABLE saved_artifacts ADD COLUMN file_path TEXT"); } catch (_) {}
   try { await db.execute("ALTER TABLE saved_artifacts ADD COLUMN type TEXT"); } catch (_) {}
   try { await db.execute("ALTER TABLE saved_artifacts ADD COLUMN domain TEXT DEFAULT 'work'"); } catch (_) {}
+  try { await db.execute("ALTER TABLE saved_artifacts ADD COLUMN topic TEXT"); } catch (_) {}
   try { await db.execute("ALTER TABLE saved_artifacts ADD COLUMN summary TEXT"); } catch (_) {}
 }
 await ensureSchema();

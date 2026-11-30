@@ -5,7 +5,7 @@ written to disk, so the artifact renders inline in the app and survives URL rot.
 
 ## Usage
 ```
-/push-artifact <url> "<title>" type: <type> [domain: work|personal] [summary: "..."] [description: "..."] [tags: tag1, tag2]
+/push-artifact <url> "<title>" type: <type> [domain: work|personal] [topic: "..."] [summary: "..."] [description: "..."] [tags: tag1, tag2]
 ```
 
 ## Vocabulary (closed — the MCP enforces the same list)
@@ -14,6 +14,19 @@ written to disk, so the artifact renders inline in the app and survives URL rot.
 `decision` · `reference` · `other`
 
 `domain` is `work` (default) or `personal`.
+
+`topic` is the **shelf** — what the artifact is about, and how the library is
+grouped. Type is the shape, topic is the subject. Reuse an existing topic
+wherever one fits; invent a new one only for a lasting area of work, never for a
+one-off. Current topics:
+
+| Domain | Topics in use |
+|---|---|
+| work | `Retail CC — V4` · `Rezolve Labs` · `Meridian & Search` · `Team & Operating Model` · `Evals & Quality` · `Learning` |
+| personal | `Career` · `Home & Money` |
+
+Omit it and the artifact lands under **Unfiled**, which is a visible to-do, not
+a resting place.
 
 **Title grammar:** `Topic — Qualifier`. Never put the type in the title. Write
 `MCPs — PM Mental Model`, not `[Breakdown] MCPs` or `Ref MCPs Understanding`.
@@ -52,6 +65,7 @@ node /Users/matthew.test/Documents/theball/.claude/scripts/push-artifact.mjs \
   --title "<title>" \
   --type "<type>" \
   --domain "<domain>" \
+  --topic "<topic>" \
   --summary "<summary>" \
   --description "<description>" \
   --tags "<tags>" \
@@ -67,7 +81,10 @@ Omit `--html-file` only if step 2 genuinely failed.
 ## Notes
 - Turso credentials are read from the project `.env` automatically
 - **Data governance:** the HTML is written to
-  `~/Documents/Claude/Projects/Me & My Work/13. Artifacts/` and only its *path*
-  is stored in Turso. Artifact content never goes to the database.
+  `~/Documents/Claude/Projects/Me & My Work/13. Artifacts/`.
+  - `domain: work` → **path only** in Turso. Company material never leaves this
+    machine. This is not negotiable and must not be widened.
+  - `domain: personal` → content is stored in Turso as well, so Matthew's own
+    artifacts travel with him. Personal data is his, not the company's.
 - Artifacts with captured HTML open inline in the app; ones without open in a
   separate window pointed at claude.ai

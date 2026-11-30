@@ -225,6 +225,7 @@ function mapArtifactRow(r: any): SavedArtifact {
     tags: r.tags ? JSON.parse(r.tags) : [],
     type: (r.type as SavedArtifact['type']) || undefined,
     domain: (r.domain as SavedArtifact['domain']) || 'work',
+    topic: r.topic || undefined,
     filePath: r.file_path || r.filePath || undefined,
     htmlContent: r.html_content || r.htmlContent || undefined,
     textContent: r.text_content || r.textContent || undefined,
@@ -1108,8 +1109,19 @@ loadGoals: (goals) =>
               tags: JSON.stringify(artifact.tags),
               type: artifact.type ?? null,
               domain: artifact.domain ?? 'work',
+              topic: artifact.topic ?? null,
               summary: artifact.summary ?? null,
               filePath: artifact.filePath ?? null,
+              // Content in the database is PERSONAL ONLY. Matthew's own
+              // artifacts are his to keep and carry; anything work-domain is
+              // company material and stays on this machine as a file, with
+              // only its path in Turso. Never relax this to "all artifacts".
+              ...(artifact.domain === 'personal'
+                ? {
+                    htmlContent: artifact.htmlContent ?? null,
+                    textContent: artifact.textContent ?? null,
+                  }
+                : {}),
               fileName: artifact.fileName ?? null,
               meta: artifact.meta ? JSON.stringify(artifact.meta) : null,
               status: artifact.status ?? 'active',
@@ -1127,12 +1139,20 @@ loadGoals: (goals) =>
           if (!artifact) return;
           Object.assign(artifact, updates);
           artifact.version = (artifact.version ?? 1) + 1;
+          // Content in the database is PERSONAL ONLY — same rule as the insert
+          // above. `...updates` would otherwise spread htmlContent/textContent
+          // straight to Turso on any edit, which is how a work artifact's HTML
+          // ended up there once already. For work rows these are forced to
+          // null so an earlier leak is cleaned up rather than left behind.
+          const isPersonal = artifact.domain === 'personal';
           enqueue({
             type: "update",
             table: "savedArtifacts",
             id,
             data: {
               ...updates,
+              htmlContent: isPersonal ? updates.htmlContent : null,
+              textContent: isPersonal ? updates.textContent : null,
               tags: updates.tags !== undefined ? JSON.stringify(updates.tags) : undefined,
               meta: updates.meta !== undefined ? (updates.meta ? JSON.stringify(updates.meta) : null) : undefined,
               version: artifact.version,
@@ -1432,6 +1452,8 @@ loadGoals: (goals) =>
       try { await client.execute("ALTER TABLE saved_artifacts ADD COLUMN type TEXT"); } catch (_) {}
       try { await client.execute("ALTER TABLE saved_artifacts ADD COLUMN domain TEXT DEFAULT 'work'"); } catch (_) {}
       try { await client.execute("ALTER TABLE saved_artifacts ADD COLUMN summary TEXT"); } catch (_) {}
+      // Topic is the library's shelf — what the artifact is about (v0.1.38)
+      try { await client.execute("ALTER TABLE saved_artifacts ADD COLUMN topic TEXT"); } catch (_) {}
       // Make url nullable for existing rows (already nullable in SQLite — no migration needed)
 
       // Add urls and attachments columns to tasks if they don't exist (added in v0.1.44)

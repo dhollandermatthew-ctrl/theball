@@ -13,6 +13,7 @@ import {
   Pencil,
   Heart,
   BookOpen,
+  Home,
   Mic,
   ChevronDown,
   ChevronRight,
@@ -437,6 +438,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
   >
     <BookOpen size={18} className={cn("transition-colors", currentView === "product-knowledge" ? "text-purple-600" : "text-slate-400")} />
     Library
+  </button>
+
+  {/* Personal — own headspace, not a section buried under the work artifacts */}
+  <button
+    onClick={() => onNavigate("personal")}
+    className={cn(
+      "w-full flex items-center gap-2 px-3 py-2 text-sm rounded-md transition-colors",
+      currentView === "personal"
+        ? "bg-white text-slate-900 shadow-sm border border-slate-200"
+        : "text-slate-600 hover:bg-slate-200/50 hover:text-slate-900"
+    )}
+  >
+    <Home size={18} className={cn("transition-colors", currentView === "personal" ? "text-emerald-600" : "text-slate-400")} />
+    Personal
   </button>
 
   {/* Transcripts */}
