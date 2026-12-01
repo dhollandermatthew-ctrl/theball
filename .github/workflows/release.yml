@@ -5,6 +5,13 @@ on:
     tags:
       - "v*" # triggers on v0.2.0, v1.0.0, etc.
 
+# One release at a time, in tag order. Two concurrent runs can finish out of
+# order, and whichever publishes LAST becomes "Latest" — which is the URL the
+# updater resolves. That is how v0.1.79 shipped but v0.1.78 stayed Latest.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
   release:
     runs-on: macos-latest

@@ -122,9 +122,29 @@ export function enqueue(change: Change) {
     retryCount: 0,
   };
   
-  // Deduplicate: remove older instances of the same change
-  queue = queue.filter(q => q.id !== queuedChange.id);
-  
+  // Collapse this change into any pending one for the same record.
+  //
+  // The id is `${table}-${type}-${id}`, so EVERY update to one record shares a
+  // key. This used to drop the older change outright, which silently threw away
+  // whichever fields it carried: drag a task to another day and star it before
+  // the queue flushed, and the star replaced the move — the new date never
+  // reached Turso, and the next refresh pulled the old date back and snapped
+  // the card to its previous day.
+  //
+  // Updates must therefore MERGE, field by field, newest wins. Inserts and
+  // deletes keep their own keys and their own order, so they are unaffected.
+  const prevIndex = queue.findIndex(q => q.id === queuedChange.id);
+  if (prevIndex !== -1) {
+    const prev = queue[prevIndex];
+    if (prev.change.type === 'update' && change.type === 'update') {
+      queuedChange.change = {
+        ...change,
+        data: { ...(prev.change as any).data, ...(change as any).data },
+      };
+    }
+    queue.splice(prevIndex, 1);
+  }
+
   queue.push(queuedChange);
   saveQueueToLocalStorage(queue);
   
