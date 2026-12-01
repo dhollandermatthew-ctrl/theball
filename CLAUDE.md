@@ -162,9 +162,9 @@ src/
     Sidebar.tsx               — Left nav (views + 1:1 people)
     GoalView.tsx              — Goals with DnD reordering
     OneOnOneTaskView.tsx      — 1:1 notes + linked tasks
-    MeetingHub.tsx            — Meeting spaces + records
     HealthView.tsx            — Bloodwork + workouts + profile
-    ProductKnowledgeView.tsx  — Notes + documents library
+    KnowledgeView.tsx         — Library: knowledge items, commands, artifacts
+    StakeholdersView.tsx      — Stakeholder profiles (pairs with Talk Tracks)
     TranscriptsView.tsx       — Audio transcript viewer
     AITaskEntryModal.tsx      — AI quick-add (Cmd+Shift+N)
     UpdateChecker.tsx         — tauri-plugin-updater integration

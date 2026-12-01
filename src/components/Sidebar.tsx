@@ -14,6 +14,8 @@ import {
   Heart,
   BookOpen,
   Home,
+  Target,
+  Users2,
   Mic,
   ChevronDown,
   ChevronRight,
@@ -452,6 +454,34 @@ export const Sidebar: React.FC<SidebarProps> = ({
   >
     <Home size={18} className={cn("transition-colors", currentView === "personal" ? "text-emerald-600" : "text-slate-400")} />
     Personal
+  </button>
+
+  {/* Goals — four of these were sitting in the database with no way in */}
+  <button
+    onClick={() => onNavigate("goals")}
+    className={cn(
+      "w-full flex items-center gap-2 px-3 py-2 text-sm rounded-md transition-colors",
+      currentView === "goals"
+        ? "bg-white text-slate-900 shadow-sm border border-slate-200"
+        : "text-slate-600 hover:bg-slate-200/50 hover:text-slate-900"
+    )}
+  >
+    <Target size={18} className={cn("transition-colors", currentView === "goals" ? "text-rose-600" : "text-slate-400")} />
+    Goals
+  </button>
+
+  {/* Stakeholders — pairs with Talk Tracks, which links to these profiles */}
+  <button
+    onClick={() => onNavigate("stakeholders")}
+    className={cn(
+      "w-full flex items-center gap-2 px-3 py-2 text-sm rounded-md transition-colors",
+      currentView === "stakeholders"
+        ? "bg-white text-slate-900 shadow-sm border border-slate-200"
+        : "text-slate-600 hover:bg-slate-200/50 hover:text-slate-900"
+    )}
+  >
+    <Users2 size={18} className={cn("transition-colors", currentView === "stakeholders" ? "text-indigo-600" : "text-slate-400")} />
+    Stakeholders
   </button>
 
   {/* Transcripts */}

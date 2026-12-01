@@ -12,6 +12,8 @@ import { KnowledgeView } from "./components/KnowledgeView";
 import { TranscriptsView } from "./components/TranscriptsView";
 import { TalkTracksView } from "./components/TalkTracksView";
 import { SignalsView } from "./components/SignalsView";
+import { GoalView } from "./components/GoalView";
+import { StakeholdersView } from "./components/StakeholdersView";
 import { AITaskEntryModal } from "./components/AITaskEntryModal";
 
 import { generateId, getRandomColor } from "./domain/utils";
@@ -28,6 +30,12 @@ function App() {
     updateTask,
     deleteTask,
     starTask,
+
+    goals,
+    addGoal,
+    updateGoal,
+    deleteGoal,
+    reorderGoals,
 
     addPerson,
     editPerson,
@@ -277,6 +285,32 @@ function App() {
           <TalkTracksView />
         ) : currentView === "signals" ? (
           <SignalsView />
+        ) : currentView === "goals" ? (
+          <GoalView
+            goals={goals}
+            onAddGoal={() => {
+              const now = new Date();
+              const end = new Date(now);
+              end.setMonth(end.getMonth() + 3);
+              addGoal({
+                id: generateId(),
+                title: "New goal",
+                description: "",
+                color: getRandomColor(),
+                progress: 0,
+                startDate: now.toISOString().slice(0, 10),
+                endDate: end.toISOString().slice(0, 10),
+                createdAt: now.toISOString(),
+                updatedAt: now.toISOString(),
+                sort_order: goals.length,
+              });
+            }}
+            onUpdateGoal={updateGoal}
+            onDeleteGoal={deleteGoal}
+            onReorderGoals={reorderGoals}
+          />
+        ) : currentView === "stakeholders" ? (
+          <StakeholdersView />
         ) : activePerson ? (
           <OneOnOneTaskView
             person={activePerson}

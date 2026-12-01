@@ -1,6 +1,7 @@
-import React, { useState, useRef, useCallback, useEffect, Component } from 'react';
+import React, { useState, useMemo, useRef, useCallback, useEffect, Component } from 'react';
 import { createPortal } from 'react-dom';
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
+import { cn } from '../domain/utils';
 
 class KnowledgeErrorBoundary extends Component<{ children: React.ReactNode }, { error: Error | null }> {
   state = { error: null };
@@ -811,6 +812,20 @@ const KnowledgeViewInner: React.FC<{ domain: 'work' | 'personal' }> = ({ domain 
 
   const isPersonal = domain === 'personal';
   const workArtifactCount = savedArtifacts.filter((a) => a.domain !== 'personal').length;
+
+  // Shelves already in use in THIS domain, busiest first — offered in the modal
+  // so filing an artifact is picking an existing shelf, not retyping its name.
+  const knownTopics = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const a of savedArtifacts) {
+      if ((a.domain === 'personal') !== isPersonal) continue;
+      const t = (a.topic || '').trim();
+      if (t) counts.set(t, (counts.get(t) ?? 0) + 1);
+    }
+    return [...counts.entries()]
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .map(([t]) => t);
+  }, [savedArtifacts, isPersonal]);
   const [activeTab, setActiveTab] = useState<'documents' | 'commands' | 'created'>(
     isPersonal ? 'created' : 'commands',
   );
@@ -1503,6 +1518,8 @@ const KnowledgeViewInner: React.FC<{ domain: 'work' | 'personal' }> = ({ domain 
       {showAddArtifactModal && (
         <ArtifactModal
           initial={editingArtifact}
+          knownTopics={knownTopics}
+          defaultDomain={isPersonal ? 'personal' : 'work'}
           onSave={(data) => {
             if (editingArtifact) {
               updateSavedArtifact(editingArtifact.id, data);
@@ -3207,32 +3224,58 @@ function extractHtmlText(html: string): string {
 
 function ArtifactModal({
   initial,
+  knownTopics,
+  defaultDomain,
   onSave,
   onCancel,
 }: {
   initial: SavedArtifact | null;
+  // Existing shelves, most-used first. Offered as one-click chips because the
+  // whole point of a topic is that it is reused — a free-text box alone breeds
+  // "Retail CC V4", "Retail CC — V4" and "RetailCC v4" within a week.
+  knownTopics: string[];
+  defaultDomain: 'work' | 'personal';
   onSave: (data: Omit<SavedArtifact, 'id' | 'createdAt'>) => void;
   onCancel: () => void;
 }) {
   const [url, setUrl] = useState(initial?.url ?? '');
   const [title, setTitle] = useState(initial?.title ?? '');
+  const [summary, setSummary] = useState(initial?.summary ?? '');
   const [description, setDescription] = useState(initial?.description ?? '');
+  const [topic, setTopic] = useState(initial?.topic ?? '');
+  const [type, setType] = useState<string>(initial?.type ?? 'other');
+  const [domain, setDomain] = useState<'work' | 'personal'>(initial?.domain ?? defaultDomain);
   const [tagInput, setTagInput] = useState(initial?.tags.join(', ') ?? '');
+
+  const trimmedTopic = topic.trim();
+  const SUMMARY_MAX = 120;
+
   const handleSave = () => {
     if (!title.trim()) return;
     const tags = tagInput.split(',').map((t) => t.trim()).filter(Boolean);
     onSave({
+      // Every field the library groups, filters or renders by is set here.
+      // Before this existed, anything added in-app arrived with no topic and
+      // no summary and could only be fixed by a script.
       url: url.trim() || undefined,
       title: title.trim(),
+      summary: summary.trim() || undefined,
       description: description.trim(),
+      topic: trimmedTopic || undefined,
+      type: type as SavedArtifact['type'],
+      domain,
       tags,
     });
   };
 
+  const label = 'text-xs font-semibold text-slate-600 uppercase tracking-wider mb-1.5 block';
+  const field =
+    'w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500';
+
   return (
-    <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/40 backdrop-blur-sm">
-      <div className="bg-white rounded-xl shadow-2xl p-6 w-[500px] flex flex-col gap-4">
-        <div className="flex items-center justify-between">
+    <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/40 backdrop-blur-sm p-4">
+      <div className="bg-white rounded-xl shadow-2xl w-[620px] max-h-[90vh] flex flex-col">
+        <div className="flex items-center justify-between px-6 pt-5 pb-3">
           <h2 className="text-base font-semibold text-slate-800">
             {initial ? 'Edit artifact' : 'Save artifact'}
           </h2>
@@ -3241,34 +3284,134 @@ function ArtifactModal({
           </button>
         </div>
 
-        <div className="flex flex-col gap-3">
+        <div className="px-6 pb-2 flex flex-col gap-3.5 overflow-y-auto">
           <div>
-            <label className="text-xs font-semibold text-slate-600 uppercase tracking-wider mb-1.5 block">
+            <label className={label}>
               Title <span className="text-red-400">*</span>
             </label>
             <input
               type="text"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder="What does this artifact cover?"
-              className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              placeholder="Topic — Qualifier"
+              className={field}
               autoFocus
             />
           </div>
+
           <div>
-            <label className="text-xs font-semibold text-slate-600 uppercase tracking-wider mb-1.5 block">
-              Description
-            </label>
+            <div className="flex items-baseline justify-between mb-1.5">
+              <label className={`${label} mb-0`}>
+                Summary <span className="text-slate-400 font-normal normal-case">(the line on the card)</span>
+              </label>
+              <span className={cn('text-[11px] tabular-nums', summary.length > SUMMARY_MAX ? 'text-red-500' : 'text-slate-400')}>
+                {summary.length}/{SUMMARY_MAX}
+              </span>
+            </div>
+            <input
+              type="text"
+              value={summary}
+              onChange={(e) => setSummary(e.target.value)}
+              placeholder="One line — what this is and why you'd open it"
+              className={cn(field, summary.length > SUMMARY_MAX && 'border-red-300 focus:ring-red-400')}
+            />
+          </div>
+
+          {/* Topic is the shelf the library groups by, so it gets the most room
+              and the existing shelves sit right under it as one-click chips. */}
+          <div>
+            <label className={label}>Topic <span className="text-slate-400 font-normal normal-case">(the shelf it lives on)</span></label>
+            <input
+              type="text"
+              value={topic}
+              onChange={(e) => setTopic(e.target.value)}
+              list="artifact-topics"
+              placeholder="e.g. Retail CC — V4"
+              className={field}
+            />
+            <datalist id="artifact-topics">
+              {knownTopics.map((t) => <option key={t} value={t} />)}
+            </datalist>
+            {knownTopics.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 mt-2">
+                {knownTopics.map((t) => (
+                  <button
+                    key={t}
+                    type="button"
+                    onClick={() => setTopic(trimmedTopic === t ? '' : t)}
+                    className={cn(
+                      'px-2 py-0.5 rounded-full text-[11px] border transition-colors',
+                      trimmedTopic === t
+                        ? 'bg-indigo-50 border-indigo-300 text-indigo-700 font-medium'
+                        : 'bg-white border-slate-200 text-slate-500 hover:border-slate-300 hover:text-slate-700'
+                    )}
+                  >
+                    {t}
+                  </button>
+                ))}
+              </div>
+            )}
+            {!trimmedTopic && (
+              <p className="text-[11px] text-amber-600 mt-1.5">
+                No topic — this will sit under Unfiled until you give it one.
+              </p>
+            )}
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className={label}>Type <span className="text-slate-400 font-normal normal-case">(its shape)</span></label>
+              <select value={type} onChange={(e) => setType(e.target.value)} className={cn(field, 'bg-white')}>
+                {TYPE_ORDER.map((k) => (
+                  <option key={k} value={k}>{ARTIFACT_TYPE_MAP[k].label}</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className={label}>Domain</label>
+              <div className="flex rounded-lg border border-slate-200 p-0.5 gap-0.5">
+                {(['work', 'personal'] as const).map((d) => (
+                  <button
+                    key={d}
+                    type="button"
+                    onClick={() => setDomain(d)}
+                    className={cn(
+                      'flex-1 px-3 py-1.5 text-sm rounded-md capitalize transition-colors',
+                      domain === d
+                        ? d === 'personal'
+                          ? 'bg-emerald-50 text-emerald-700 font-medium'
+                          : 'bg-slate-100 text-slate-800 font-medium'
+                        : 'text-slate-500 hover:text-slate-700'
+                    )}
+                  >
+                    {d}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* Spelled out rather than implied: the governance rule is the whole
+              reason domain exists, and it is invisible unless the form says it. */}
+          <p className="text-[11px] text-slate-500 -mt-1.5 leading-relaxed">
+            {domain === 'personal'
+              ? 'Personal — yours, so a copy can be kept in the database and travel with you.'
+              : 'Work — company material. The file stays on this machine; only its path is stored.'}
+          </p>
+
+          <div>
+            <label className={label}>Description <span className="text-slate-400 font-normal normal-case">(long version, used for search)</span></label>
             <textarea
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              placeholder="Brief description…"
-              rows={2}
-              className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 resize-none"
+              placeholder="What it covers, what it concluded, who it was for…"
+              rows={3}
+              className={cn(field, 'resize-none')}
             />
           </div>
+
           <div>
-            <label className="text-xs font-semibold text-slate-600 uppercase tracking-wider mb-1.5 block">
+            <label className={label}>
               Tags <span className="text-slate-400 font-normal normal-case">(comma-separated)</span>
             </label>
             <input
@@ -3276,11 +3419,12 @@ function ArtifactModal({
               value={tagInput}
               onChange={(e) => setTagInput(e.target.value)}
               placeholder="e.g. systems thinking, delivery, pre-sales"
-              className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              className={field}
             />
           </div>
+
           <div>
-            <label className="text-xs font-semibold text-slate-600 uppercase tracking-wider mb-1.5 block">
+            <label className={label}>
               Claude URL <span className="text-slate-400 font-normal normal-case">(optional — to open and re-edit later)</span>
             </label>
             <input
@@ -3288,12 +3432,12 @@ function ArtifactModal({
               value={url}
               onChange={(e) => setUrl(e.target.value)}
               placeholder="https://claude.ai/artifact/…"
-              className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              className={field}
             />
           </div>
         </div>
 
-        <div className="flex justify-end gap-2 pt-1">
+        <div className="flex justify-end gap-2 px-6 py-4 border-t border-slate-100 mt-1">
           <button onClick={onCancel} className="px-4 py-2 text-sm rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50">
             Cancel
           </button>
