@@ -22,7 +22,7 @@ one-off. Current topics:
 
 | Domain | Topics in use |
 |---|---|
-| work | `Retail CC — V4` · `Rezolve Labs` · `Meridian & Search` · `Team & Operating Model` · `Evals & Quality` · `Learning` |
+| work | `Retail CC — V4` · `Delivery` · `Rezolve Labs` · `Meridian & Search` · `Team & Operating Model` · `Evals & Quality` · `Learning` |
 | personal | `Career` · `Home & Money` |
 
 Omit it and the artifact lands under **Unfiled**, which is a visible to-do, not
@@ -33,6 +33,12 @@ a resting place.
 
 `summary` is ≤120 characters — it is the line under the title on the card.
 `description` is the long version, used for search.
+
+**Tag the client.** Topic cannot hold this — one artifact is about V4 *and* RS
+Components *and* M&S — so the client belongs in `tags`, which the library
+filters on. Use the canonical forms: `rs-components`, `m-and-s`, `rebag`,
+`puma`, `iadvize`, `meridian`. Without it, "show me everything touching RS
+before the delivery review" cannot be answered.
 
 ## Steps
 

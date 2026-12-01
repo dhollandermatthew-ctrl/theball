@@ -24,7 +24,7 @@ import {
   ChevronLeft, ChevronRight, ChevronDown, BookOpen,
   Layers, Send, Loader2, Edit3, ArrowLeft, Mic, Download,
   Terminal, Zap, Copy, Check, Link2, Share2, Pin, PinOff, ClipboardCopy,
-  RefreshCw, ExternalLink, Database,
+  RefreshCw, ExternalLink, Database, ShieldCheck,
 } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { open as shellOpen } from '@tauri-apps/plugin-shell';
@@ -2632,6 +2632,32 @@ function resolveType(artifact: SavedArtifact): ArtifactTypeInfo {
   return ARTIFACT_TYPE_MAP[resolveTypeKey(artifact)];
 }
 
+// How long an artifact may go unchecked before the library says so. These are
+// snapshots of a moving target — half of them say "steps 04-05 pending" or "as
+// of 30 Nov" in their own text — and the working cycle here is two to three
+// weeks, so that is the window. One number, change it here.
+const STALE_AFTER_DAYS = 21;
+
+// An artifact is as current as the last time it was VERIFIED, not the last time
+// it was opened or touched: reading a stale page does not make it true, and
+// neither does a script renaming a column.
+//
+// Deliberately NOT updatedAt. The vocabulary migration rewrote every row's
+// metadata on 30 Nov, so updatedAt now says "a script touched this", not "the
+// content changed" — every artifact in the library would have reported itself
+// fresh, which is precisely the failure this is meant to catch. createdAt is
+// when the content was actually written, so that is the honest floor.
+function freshness(artifact: SavedArtifact) {
+  const basis = artifact.lastVerified || artifact.createdAt;
+  const days = Math.floor((Date.now() - new Date(basis).getTime()) / 86400000);
+  return {
+    days,
+    stale: artifact.status === 'stale' || days >= STALE_AFTER_DAYS,
+    verified: Boolean(artifact.lastVerified),
+    label: artifact.lastVerified ? `checked ${days}d ago` : `unchecked · ${days}d`,
+  };
+}
+
 // Prefer the short card line; fall back to the long description for artifacts
 // that predate the split, trimmed so one row never becomes three.
 function cardLine(artifact: SavedArtifact): string | undefined {
@@ -2860,6 +2886,7 @@ function ArtifactsPanel({
     const line = cardLine(artifact);
     const isFlashing = flashId === artifact.id;
     const date = artifact.lastViewedAt || artifact.updatedAt || artifact.createdAt;
+    const age = freshness(artifact);
 
     return (
       <div
@@ -2886,8 +2913,17 @@ function ArtifactsPanel({
           {line && <p className="text-[11.5px] text-slate-500 leading-snug truncate mt-0.5">{line}</p>}
         </div>
 
-        <span className="text-[10px] text-slate-400 shrink-0 tabular-nums group-hover:opacity-0 transition-opacity">
-          {new Date(date).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
+        {/* A stale row says so IN PLACE OF its date — the date is the thing you
+            stop being able to trust, and swapping keeps the row one line. */}
+        <span
+          className={`text-[10px] shrink-0 tabular-nums group-hover:opacity-0 transition-opacity ${
+            age.stale ? 'text-amber-600 font-medium' : 'text-slate-400'
+          }`}
+          title={age.stale ? `Not verified in ${age.days} days — open it, then mark it verified` : undefined}
+        >
+          {age.stale
+            ? age.label
+            : new Date(date).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
         </span>
 
         <div
@@ -2923,6 +2959,24 @@ function ArtifactsPanel({
                 : <Database size={12} />}
             </button>
           )}
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              onUpdate(artifact.id, { lastVerified: new Date().toISOString(), status: 'active' });
+            }}
+            title={
+              age.verified
+                ? `Verified ${age.days}d ago — mark it checked again`
+                : 'Mark verified — you have read this and it is still true'
+            }
+            className={`p-1.5 rounded transition-colors ${
+              age.stale
+                ? 'text-amber-600 hover:bg-amber-50'
+                : 'text-slate-400 hover:bg-slate-100 hover:text-slate-700'
+            }`}
+          >
+            <ShieldCheck size={12} />
+          </button>
           <button
             onClick={(e) => handleCopyId(e, artifact.id)}
             title="Copy artifact ID (for MCP)"
