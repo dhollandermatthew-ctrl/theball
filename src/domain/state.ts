@@ -3,7 +3,7 @@
   import { immer } from "zustand/middleware/immer";
   import type { Goal, HealthData, BloodWorkRecord, WorkoutRecord, PersonalProfile, ProductKnowledgeItem, KnowledgeCommand, TranscriptRecord, SpeakerUtterance, UserCollection, SavedArtifact, StakeholderProfile, TalkTrack, Signal, SlackChannelConfig } from "./types";
 
-  import { enqueue, triggerSync } from "@/db/sync";
+  import { enqueue, triggerSync, getPendingIds } from "@/db/sync";
   import { db, client } from "@/db/client";
   import { eq } from "drizzle-orm";
   import { backupToLocalStorage, loadFromLocalStorage, onOnlineStatusChange, saveUserCollections, loadUserCollections, savePinnedKnowledge, loadPinnedKnowledge, isOnline } from "@/db/offlineStorage";
@@ -207,6 +207,38 @@ export interface AppState {
     // helpers
     getNoteCount: (id: string) => number;
   }
+
+// -----------------------------------------------------
+// Refresh safety
+// -----------------------------------------------------
+// A refresh REPLACES a collection with what Turso has. Anything written in the
+// last few seconds is still sitting in the sync queue and is therefore absent
+// from that result — so a plain replace deletes it. That is what made cards
+// vanish while being typed in: the background refresh runs every 30s and on
+// window focus, so pausing mid-title was enough to lose the card, and the
+// localStorage backup that follows made the loss permanent.
+//
+// Records with queued writes are therefore kept from local state and the remote
+// copy is dropped for them. A queued DELETE is handled by the same rule: the
+// remote row is dropped and local has no replacement, so it stays deleted.
+function preservePending<T extends { id: string }>(
+  remote: T[],
+  local: T[],
+  table: string,
+  alsoKeep?: Set<string>,
+): T[] {
+  const pending = getPendingIds(table);
+  // Freshly created tasks are the dangerous case: addTask deliberately queues
+  // NOTHING (the Turso INSERT is deferred until the first real title lands, so
+  // a "New Task" placeholder can never be written). That leaves a new card in
+  // neither Turso nor the queue, so the queue alone cannot vouch for it and the
+  // refresh would delete a card the user is still typing into.
+  if (alsoKeep) for (const id of alsoKeep) pending.add(id);
+  if (pending.size === 0) return remote;
+  const kept = remote.filter((r) => !pending.has(r.id));
+  for (const l of local) if (pending.has(l.id)) kept.push(l);
+  return kept;
+}
 
 // -----------------------------------------------------
 // Row mappers
@@ -1879,12 +1911,12 @@ loadGoals: (goals) =>
             db.select().from(knowledgeCommandsTable),
           ]);
           useAppStore.setState((state) => {
-            state.tasks = taskRows.map((r: any) => ({
+            state.tasks = preservePending(taskRows.map((r: any) => ({
               ...r,
               urls: r.urls ? JSON.parse(r.urls) : [],
               attachments: r.attachments ? JSON.parse(r.attachments) : [],
-            })) as Task[];
-            state.savedArtifacts = artifacts.map(mapArtifactRow);
+            })) as Task[], state.tasks, 'tasks', pendingTaskInserts);
+            state.savedArtifacts = preservePending(artifacts.map(mapArtifactRow), state.savedArtifacts, 'savedArtifacts');
             state.productKnowledge = knowledge.map((r: any) => ({
               id: r.id,
               title: r.title,
@@ -1976,13 +2008,19 @@ export async function refreshFromTurso(): Promise<void> {
       (grouped[item.personId] ??= []).push(item);
     }
 
+    // Captured before the replace: every collection below is overwritten with
+    // what Turso has, and anything still in the sync queue is not in there yet.
+    const localBefore = useAppStore.getState();
+
     useAppStore.setState((s) => {
-      s.tasks = taskRows.map((r: any) => ({
+      s.tasks = preservePending(taskRows.map((r: any) => ({
         ...r,
         urls: r.urls ? JSON.parse(r.urls) : [],
         attachments: r.attachments ? JSON.parse(r.attachments) : [],
-      })) as Task[];
-      s.goals = (goalRows as Goal[]).sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0));
+      })) as Task[], s.tasks, 'tasks', pendingTaskInserts);
+      s.goals = preservePending(
+        (goalRows as Goal[]).sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0)),
+        s.goals, 'goals');
       s.people = (peopleRows as OneOnOnePerson[]).sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
       s.oneOnOnes = grouped;
       s.healthData = {
@@ -2050,6 +2088,13 @@ export async function refreshFromTurso(): Promise<void> {
         linkedStakeholderIds: JSON.parse(r.linkedStakeholderIds || '[]'),
         createdAt: r.createdAt, updatedAt: r.updatedAt,
       }));
+
+      // Give back anything whose write has not reached Turso yet. Applied after
+      // the mapping above rather than wrapped around each one, so the shape of
+      // those mappers stays readable.
+      s.savedArtifacts = preservePending(s.savedArtifacts, localBefore.savedArtifacts, 'savedArtifacts');
+      s.productKnowledge = preservePending(s.productKnowledge, localBefore.productKnowledge, 'productKnowledge');
+      s.knowledgeCommands = preservePending(s.knowledgeCommands, localBefore.knowledgeCommands, 'knowledgeCommands');
     });
 
     backupToLocalStorage(useAppStore.getState() as any);

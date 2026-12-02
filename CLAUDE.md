@@ -91,7 +91,27 @@ Every mutation (add/update/delete) in the Zustand store:
 
 ### Deduplication
 
-The sync queue deduplicates by `${table}-${type}-${id}`, so rapid updates to the same record do not pile up.
+The sync queue keys changes by `${table}-${type}-${id}`, so rapid updates to the
+same record do not pile up. Updates to the same record **merge** field by field,
+newest wins — they must never replace one another, or the earlier change's
+fields are silently lost (this is how a task's new date was thrown away by a
+subsequent star, and the card snapped back to its old day).
+
+### Refreshes must not clobber unsynced local state
+
+`backgroundRefresh` (on window focus and every 30s) and `refreshFromTurso`
+**replace** collections with what Turso has. Anything not yet in Turso is
+therefore absent from that result and would be deleted. Two cases need
+protecting, both handled by `preservePending` in `state.ts`:
+
+1. Records with queued writes — `getPendingIds(table)` from `sync.ts`.
+2. **Freshly created tasks**, which have *nothing* queued. `addTask` deliberately
+   defers the Turso INSERT until the first real title lands, so a "New Task"
+   placeholder is never written; until then the card lives only in memory and
+   localStorage, tracked in `pendingTaskInserts`. Pass that set to
+   `preservePending` for any refresh that touches `tasks`.
+
+Get this wrong and cards vanish while the user is typing in them.
 
 ---
 

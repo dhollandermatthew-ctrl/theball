@@ -222,6 +222,21 @@ function scheduleRetry() {
 }
 
 // Expose function to manually trigger sync (e.g., when coming back online)
+// Which records still have unflushed local writes, so a refresh can avoid
+// clobbering them. A background refresh REPLACES state wholesale from Turso;
+// anything created or edited in the last few seconds is not in Turso yet, and
+// without this it is simply deleted out from under the user mid-typing.
+export function getPendingIds(table: string): Set<string> {
+  const ids = new Set<string>();
+  for (const q of queue) {
+    const c = q.change as any;
+    if (c.table !== table) continue;
+    const id = c.id ?? c.data?.id;
+    if (id) ids.add(id);
+  }
+  return ids;
+}
+
 export function triggerSync() {
   console.log('[Sync] Manual sync triggered');
   flush();
