@@ -101,8 +101,8 @@ subsequent star, and the card snapped back to its old day).
 
 `backgroundRefresh` (on window focus and every 30s) and `refreshFromTurso`
 **replace** collections with what Turso has. Anything not yet in Turso is
-therefore absent from that result and would be deleted. Two cases need
-protecting, both handled by `preservePending` in `state.ts`:
+therefore absent from that result and would be deleted. Three cases need
+protecting, all handled by `preservePending` in `state.ts`:
 
 1. Records with queued writes — `getPendingIds(table)` from `sync.ts`.
 2. **Freshly created tasks**, which have *nothing* queued. `addTask` deliberately
@@ -110,8 +110,17 @@ protecting, both handled by `preservePending` in `state.ts`:
    placeholder is never written; until then the card lives only in memory and
    localStorage, tracked in `pendingTaskInserts`. Pass that set to
    `preservePending` for any refresh that touches `tasks`.
+3. **Records written to in the last 15 seconds, even if the write succeeded** —
+   `getRecentlyTouchedIds(table)` from `sync.ts`. A refresh FETCHES from Turso and
+   applies the result only once the round trip returns, so its snapshot is always
+   slightly stale. A write landing inside that window can enqueue, flush and leave
+   the queue before the snapshot is applied; at that instant cases 1 and 2 both
+   say the record is safe to replace, and the refresh rolls it back to a version
+   that predates the write — or drops a row the snapshot never contained.
 
-Get this wrong and cards vanish while the user is typing in them.
+Checking only the queue is therefore not enough: the queue says what has *not*
+been written, and the danger window is just after a write *has* been. Get any of
+these wrong and cards vanish while the user is typing in them.
 
 ---
 

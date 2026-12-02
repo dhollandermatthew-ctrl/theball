@@ -3,7 +3,7 @@
   import { immer } from "zustand/middleware/immer";
   import type { Goal, HealthData, BloodWorkRecord, WorkoutRecord, PersonalProfile, ProductKnowledgeItem, KnowledgeCommand, TranscriptRecord, SpeakerUtterance, UserCollection, SavedArtifact, StakeholderProfile, TalkTrack, Signal, SlackChannelConfig } from "./types";
 
-  import { enqueue, triggerSync, getPendingIds } from "@/db/sync";
+  import { enqueue, triggerSync, getPendingIds, getRecentlyTouchedIds } from "@/db/sync";
   import { db, client } from "@/db/client";
   import { eq } from "drizzle-orm";
   import { backupToLocalStorage, loadFromLocalStorage, onOnlineStatusChange, saveUserCollections, loadUserCollections, savePinnedKnowledge, loadPinnedKnowledge, isOnline } from "@/db/offlineStorage";
@@ -228,6 +228,11 @@ function preservePending<T extends { id: string }>(
   alsoKeep?: Set<string>,
 ): T[] {
   const pending = getPendingIds(table);
+  // A record whose write has already flushed is still at risk: the refresh's
+  // snapshot was taken before that write, so applying it would roll the record
+  // back or drop it entirely. Keep local for anything written to recently,
+  // flushed or not.
+  for (const id of getRecentlyTouchedIds(table)) pending.add(id);
   // Freshly created tasks are the dangerous case: addTask deliberately queues
   // NOTHING (the Turso INSERT is deferred until the first real title lands, so
   // a "New Task" placeholder can never be written). That leaves a new card in
@@ -1917,7 +1922,7 @@ loadGoals: (goals) =>
               attachments: r.attachments ? JSON.parse(r.attachments) : [],
             })) as Task[], state.tasks, 'tasks', pendingTaskInserts);
             state.savedArtifacts = preservePending(artifacts.map(mapArtifactRow), state.savedArtifacts, 'savedArtifacts');
-            state.productKnowledge = knowledge.map((r: any) => ({
+            state.productKnowledge = preservePending(knowledge.map((r: any) => ({
               id: r.id,
               title: r.title,
               type: r.type as 'note' | 'document',
@@ -1932,8 +1937,8 @@ loadGoals: (goals) =>
               tags: r.tags ? JSON.parse(r.tags) : undefined,
               createdAt: r.createdAt,
               updatedAt: r.updatedAt,
-            }));
-            state.knowledgeCommands = commands.map((r: any) => ({
+            })) as any, state.productKnowledge, 'productKnowledge');
+            state.knowledgeCommands = preservePending(commands.map((r: any) => ({
               id: r.id,
               name: r.name,
               description: r.description,
@@ -1947,7 +1952,7 @@ loadGoals: (goals) =>
               lastUsedAt: r.lastUsedAt || undefined,
               createdAt: r.createdAt,
               updatedAt: r.updatedAt,
-            }));
+            })) as any, state.knowledgeCommands, 'knowledgeCommands');
           });
           backupToLocalStorage(useAppStore.getState());
           console.log('[Refresh] Tasks + artifacts + knowledge synced from Turso');

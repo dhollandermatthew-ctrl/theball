@@ -114,7 +114,43 @@ function generateChangeId(change: Change): string {
   return `${base}-${Date.now()}-${Math.random()}`;
 }
 
+// Every record this session has written to, and when.
+//
+// The queue alone is not enough to protect a record from a refresh. A refresh
+// FETCHES from Turso and only applies the result once the network round trip
+// returns, so its snapshot is always a little stale. Write to a record inside
+// that window and the write can enqueue, flush and leave the queue before the
+// stale snapshot lands — at which point nothing vouches for the record and the
+// refresh overwrites it with a version that predates the write, or drops a
+// just-created row that the snapshot never contained.
+//
+// So remember writes for a short while AFTER they have flushed, and let the
+// refresh keep the local copy of anything touched that recently.
+const lastTouched = new Map<string, number>();
+const TOUCH_WINDOW_MS = 15_000;
+
+function markTouched(change: Change) {
+  const c = change as any;
+  const id = c.id ?? c.data?.id;
+  if (id) lastTouched.set(`${c.table}\u0000${id}`, Date.now());
+}
+
+export function getRecentlyTouchedIds(table: string): Set<string> {
+  const cutoff = Date.now() - TOUCH_WINDOW_MS;
+  const ids = new Set<string>();
+  for (const [key, ts] of lastTouched) {
+    if (ts < cutoff) {
+      lastTouched.delete(key);
+      continue;
+    }
+    const sep = key.indexOf('\u0000');
+    if (key.slice(0, sep) === table) ids.add(key.slice(sep + 1));
+  }
+  return ids;
+}
+
 export function enqueue(change: Change) {
+  markTouched(change);
   const queuedChange: QueuedChange = {
     id: generateChangeId(change),
     timestamp: Date.now(),
