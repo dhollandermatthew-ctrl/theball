@@ -204,8 +204,17 @@ export const Column: React.FC<ColumnProps> = ({
   // older row) would have done the same.
   //
   // So: no band means Then. Disappearing from view has to be chosen.
-  const thenTasks = activeTasks.filter((t) => t.starredDate !== dateStr && t.band !== 'later');
-  const restTasks = activeTasks.filter((t) => t.starredDate !== dateStr && t.band === 'later');
+  // Null sorts LAST, never first: a row from before this column existed, or one
+  // written by MCP or the phone, drops to the bottom of its band instead of
+  // jumping the queue ahead of an order you set by hand.
+  const byOrder = (a: Task, b: Task) =>
+    (a.sortOrder ?? Number.MAX_SAFE_INTEGER) - (b.sortOrder ?? Number.MAX_SAFE_INTEGER);
+  const thenTasks = activeTasks
+    .filter((t) => t.starredDate !== dateStr && t.band !== 'later')
+    .sort(byOrder);
+  const restTasks = activeTasks
+    .filter((t) => t.starredDate !== dateStr && t.band === 'later')
+    .sort(byOrder);
 
   // Collapsed by default so the bottom band is visible without being loud —
   // but never when it is the only thing in the day, or the column reads empty.

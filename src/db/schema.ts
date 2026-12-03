@@ -28,6 +28,10 @@ export const tasks = sqliteTable("tasks", {
   // of 3 and predates this.
   band: text("band"),
 
+  // Position within its band on its day. Focus has its own ranking
+  // (starredRank 1-3); this orders the other two bands.
+  sortOrder: integer("sortOrder"),
+
   // ✅ Links & attachments (JSON arrays stored as text)
   urls: text("urls"),           // JSON: string[]
   attachments: text("attachments"), // JSON: Array<{name: string, path: string}>

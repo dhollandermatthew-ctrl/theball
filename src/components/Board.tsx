@@ -275,6 +275,7 @@ export const Board: React.FC<BoardProps> = ({ onAIEntryClick, highlightTaskId, o
   const deleteTask = useAppStore((s: AppState) => s.deleteTask);
   const reorderStarredTasks = useAppStore((s: AppState) => s.reorderStarredTasks);
   const starTask = useAppStore((s: AppState) => s.starTask);
+  const reorderBandTasks = useAppStore((s: AppState) => s.reorderBandTasks);
 
   const [currentDate, setCurrentDate] = useState(new Date());
   const [viewMode, setViewMode] = useState<ViewMode>("week");
@@ -485,6 +486,37 @@ export const Board: React.FC<BoardProps> = ({ onAIEntryClick, highlightTaskId, o
           reordered.splice(newIndex, 0, task);
           
           reorderStarredTasks(task.date, reordered.map(t => t.id));
+        }
+      } else if (
+        task.date === overTask.date &&
+        task.starredDate !== task.date &&
+        overTask.starredDate !== overTask.date &&
+        (task.band === 'later') === (overTask.band === 'later')
+      ) {
+        // Same day, same band, neither starred → reorder within the band.
+        const bandOf = (t: Task) => (t.band === 'later' ? 'later' : 'then');
+        const siblings = tasks
+          .filter(
+            (t) =>
+              t.date === task.date &&
+              t.status === 'todo' &&
+              t.taskType !== 'oneonone' &&
+              t.starredDate !== t.date &&
+              bandOf(t) === bandOf(task)
+          )
+          .sort(
+            (a, b) =>
+              (a.sortOrder ?? Number.MAX_SAFE_INTEGER) -
+              (b.sortOrder ?? Number.MAX_SAFE_INTEGER)
+          );
+
+        const oldIndex = siblings.findIndex((t) => t.id === task.id);
+        const newIndex = siblings.findIndex((t) => t.id === overTask.id);
+        if (oldIndex !== -1 && newIndex !== -1 && oldIndex !== newIndex) {
+          const reordered = [...siblings];
+          reordered.splice(oldIndex, 1);
+          reordered.splice(newIndex, 0, task);
+          reorderBandTasks(reordered.map((t) => t.id));
         }
       } else {
         // Dropped onto another card: land in THAT card's day AND that card's

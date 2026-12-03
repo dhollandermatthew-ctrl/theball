@@ -73,6 +73,12 @@ function serializeTaskForTurso(data: Partial<Task>): any {
   // by choice has effectively been deleted from view.
   band?: 'then' | 'later' | null;
 
+  // Position within its band on its day, ascending. Focus is ranked separately
+  // by starredRank. Null sorts last, so a row that predates this column or
+  // arrives from MCP lands at the bottom of its band rather than vanishing or
+  // jumping to the top.
+  sortOrder?: number | null;
+
   // ✅ Links & file attachments
   urls?: string[];
   attachments?: Array<{ name: string; path: string }>;
@@ -144,6 +150,7 @@ export interface AppState {
     starTask: (id: string, date: string) => { success: boolean; message?: string };
     unstarTask: (id: string) => void;
     reorderStarredTasks: (date: string, taskIds: string[]) => void;
+    reorderBandTasks: (taskIds: string[]) => void;
     rollTasksToNextWeek: (taskIds: string[]) => void;
 
     // 1:1 people
@@ -576,6 +583,24 @@ export const defaultState: Pick<
           });
 
           // ✅ Backup to localStorage immediately
+          backupToLocalStorage({ tasks: state.tasks });
+        }),
+
+      // Order within Then / If there's time. Focus is ranked by starredRank and
+      // is not touched here.
+      reorderBandTasks: (taskIds) =>
+        set((state) => {
+          taskIds.forEach((taskId, index) => {
+            const task = state.tasks.find((t) => t.id === taskId);
+            if (!task || task.sortOrder === index) return;
+            task.sortOrder = index;
+            enqueue({
+              type: "update",
+              table: "tasks",
+              id: taskId,
+              data: { sortOrder: index },
+            });
+          });
           backupToLocalStorage({ tasks: state.tasks });
         }),
 
@@ -1524,6 +1549,7 @@ loadGoals: (goals) =>
       try { await client.execute("ALTER TABLE saved_artifacts ADD COLUMN type TEXT"); } catch (_) {}
       try { await client.execute("ALTER TABLE saved_artifacts ADD COLUMN domain TEXT DEFAULT 'work'"); } catch (_) {}
       try { await client.execute("ALTER TABLE tasks ADD COLUMN band TEXT"); } catch (_) {}
+      try { await client.execute("ALTER TABLE tasks ADD COLUMN sortOrder INTEGER"); } catch (_) {}
       try { await client.execute("ALTER TABLE saved_artifacts ADD COLUMN summary TEXT"); } catch (_) {}
       // Topic is the library's shelf — what the artifact is about (v0.1.38)
       try { await client.execute("ALTER TABLE saved_artifacts ADD COLUMN topic TEXT"); } catch (_) {}
