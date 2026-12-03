@@ -2621,8 +2621,216 @@ const TYPE_ORDER = Object.keys(ARTIFACT_TYPE_MAP);
 // Artifacts with no topic yet still have to land somewhere visible.
 const UNFILED = 'Unfiled';
 
+const Chip = ({ label, count, on, onClick }: {
+  label: string; count?: number; on: boolean; onClick: () => void;
+}) => (
+  <button
+    onClick={onClick}
+    className={cn(
+      'text-[11.5px] font-semibold px-2.5 py-1.5 rounded-full border transition-colors whitespace-nowrap',
+      on ? 'bg-slate-900 border-slate-900 text-white'
+         : 'bg-white border-slate-200 text-slate-500 hover:text-slate-900 hover:border-slate-300'
+    )}
+  >
+    {label}
+    {count !== undefined && <span className={cn('ml-1', on ? 'opacity-60' : 'opacity-50')}>{count}</span>}
+  </button>
+);
+
+// A sortable column header. The arrow is always present so the header reads as
+// clickable before you click it, and dims when it is not the active sort.
+const SortHeader = <K extends string>({
+  label, k, width, sortKey, sortDir, onSort, align,
+}: {
+  label: string; k: K; width: string;
+  sortKey: K; sortDir: 1 | -1; onSort: (k: K) => void; align?: 'right';
+}) => {
+  const active = sortKey === k;
+  return (
+    <th
+      style={{ width }}
+      onClick={() => onSort(k)}
+      className={cn(
+        'px-2.5 py-3 border-b border-slate-200 select-none cursor-pointer whitespace-nowrap',
+        'text-[10px] font-bold uppercase tracking-widest transition-colors',
+        align === 'right' ? 'text-right' : 'text-left',
+        active ? 'text-indigo-600' : 'text-slate-400 hover:text-slate-600'
+      )}
+    >
+      {label}
+      <span className={cn('ml-1', active ? 'opacity-100' : 'opacity-40')}>
+        {active ? (sortDir === 1 ? '↑' : '↓') : '↕'}
+      </span>
+    </th>
+  );
+};
+
+// Every summary in the library is capped at 120 characters by the MCP and the
+// save modal, and the widest one measures 680px — so at any sane window the
+// column holds it on ONE line. That is what keeps every row the same height,
+// which is what lets you scan the whole library at a glance. The truncation
+// here is a backstop for a narrow window, not the normal case.
+const ArtifactTableRow = ({
+  artifact, selected, flashing, onSelect,
+}: {
+  artifact: SavedArtifact; selected: boolean; flashing: boolean; onSelect: () => void;
+}) => {
+  const typeInfo = resolveType(artifact);
+  const shelf = (artifact.topic || '').trim() || UNFILED;
+  const opened = artifact.lastViewedAt;
+  const age = opened ? Math.round((Date.now() - new Date(opened).getTime()) / 86400000) : null;
+  return (
+    <tr
+      onClick={onSelect}
+      className={cn(
+        'h-11 cursor-pointer border-b border-slate-100 transition-colors',
+        flashing ? 'bg-indigo-50/60' : selected ? 'bg-indigo-50' : 'hover:bg-slate-50'
+      )}
+    >
+      <td className="px-2.5 min-w-0">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className={cn('w-1.5 h-1.5 rounded-full shrink-0', typeInfo.dot)} />
+          <span className="font-semibold text-[13.5px] text-slate-900 truncate">{artifact.title}</span>
+          <span className="text-[9.5px] font-bold uppercase tracking-wider text-slate-400 shrink-0">
+            {artifact.type || 'other'}
+          </span>
+        </div>
+      </td>
+      {/* A blank here is not cosmetic — it is the loudest signal in the table
+          that something was saved through a path that skipped its summary. */}
+      <td className={cn('px-2.5 text-[12.5px] truncate',
+        artifact.summary ? 'text-slate-600' : 'text-amber-600 italic')}>
+        {artifact.summary || 'No summary yet'}
+      </td>
+      <td className="px-2.5">
+        <span className="text-[11px] font-semibold text-slate-600 bg-slate-100 px-2 py-1 rounded-md whitespace-nowrap">
+          {shelf}
+        </span>
+      </td>
+      <td className="px-2.5 text-right whitespace-nowrap">
+        {age === null ? (
+          <span className="text-[10px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 px-1.5 py-1 rounded">
+            never
+          </span>
+        ) : (
+          <span className="text-[11px] text-slate-400">
+            {age <= 0 ? 'today' : age === 1 ? 'yesterday' : `${age}d ago`}
+          </span>
+        )}
+      </td>
+    </tr>
+  );
+};
+
+
 // The MCP enforces `type` on write, so trust it. Artifacts saved before that
 // landed fall back to the old meta blob, then to Other.
+// The reader. This is what the right-hand half of the page is FOR — it used to
+// be a hover preview that reserved the space permanently and filled it only
+// while the pointer sat still.
+//
+// The facts strip is doing quiet governance work. "Lives" reads straight off
+// domainKeepsContentInDb, so a work artifact whose content is sitting in Turso
+// says so in plain words instead of hiding until someone runs a query.
+const ArtifactReader = ({
+  artifact, onClose, onOpen, onCopyId, copied, onEdit,
+}: {
+  artifact: SavedArtifact;
+  onClose: () => void;
+  onOpen: () => void;
+  onCopyId: (e: React.MouseEvent) => void;
+  copied: boolean;
+  onEdit: () => void;
+}) => {
+  const typeInfo = resolveType(artifact);
+  const opened = artifact.lastViewedAt;
+  const age = opened ? Math.round((Date.now() - new Date(opened).getTime()) / 86400000) : null;
+  const keepsContent = domainKeepsContentInDb(artifact.domain);
+  const leaked = !keepsContent && !!artifact.htmlContent;
+
+  const Fact = ({ label, children }: { label: string; children: React.ReactNode }) => (
+    <div className="min-w-0">
+      <dt className="text-[9.5px] font-bold uppercase tracking-widest text-slate-400 mb-1.5">{label}</dt>
+      <dd className="text-[13px] font-semibold text-slate-900">{children}</dd>
+    </div>
+  );
+
+  return (
+    <div className="p-6">
+      <div className="flex items-start justify-between gap-3 mb-3">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className={cn('w-1.5 h-1.5 rounded-full shrink-0', typeInfo.dot)} />
+          <span className="text-[9.5px] font-bold uppercase tracking-widest text-slate-400">
+            {artifact.type || 'other'}
+          </span>
+          <span className="text-slate-300">·</span>
+          <span className="text-[9.5px] font-bold uppercase tracking-widest text-slate-400 truncate">
+            {(artifact.topic || '').trim() || UNFILED}
+          </span>
+        </div>
+        <button onClick={onClose} className="shrink-0 text-slate-400 hover:text-slate-900 p-1 -m-1 rounded">
+          <X size={15} />
+        </button>
+      </div>
+
+      <h3 className="text-[21px] font-bold text-slate-900 leading-tight tracking-tight mb-2 text-balance">
+        {artifact.title}
+      </h3>
+
+      <p className={cn('text-[13.5px] leading-relaxed mb-5',
+        artifact.summary ? 'text-slate-600' : 'text-amber-600 italic')}>
+        {artifact.summary || 'No summary yet — add one so this is findable later.'}
+      </p>
+
+      <dl className="flex gap-7 flex-wrap py-3.5 border-y border-slate-200 mb-5">
+        <Fact label="Last opened">
+          {age === null ? <span className="text-amber-600">Never</span>
+            : age <= 0 ? 'Today' : `${age}d ago`}
+        </Fact>
+        <Fact label="Verified">
+          {artifact.lastVerified
+            ? new Date(artifact.lastVerified).toLocaleDateString()
+            : <span className="text-amber-600">Never</span>}
+        </Fact>
+        <Fact label="Lives">
+          {leaked ? <span className="text-red-600">In the database (work)</span>
+            : keepsContent ? 'In the database'
+            : artifact.filePath ? 'On disk' : <span className="text-amber-600">Nowhere</span>}
+        </Fact>
+      </dl>
+
+      {artifact.description && (
+        <p className="text-[13px] leading-relaxed text-slate-600 mb-4 line-clamp-[12]">
+          {artifact.description}
+        </p>
+      )}
+
+      {artifact.tags.length > 0 && (
+        <div className="flex gap-1.5 flex-wrap mb-5">
+          {artifact.tags.map((t) => (
+            <span key={t} className="text-[11px] text-slate-500 bg-slate-100 px-2 py-1 rounded-full">{t}</span>
+          ))}
+        </div>
+      )}
+
+      <div className="flex gap-2 flex-wrap">
+        <button onClick={onOpen}
+          className="px-3 py-2 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-700 text-white transition-colors">
+          Open artifact
+        </button>
+        <button onClick={onCopyId}
+          className="px-3 py-2 rounded-lg text-xs font-semibold border border-slate-200 text-slate-700 hover:bg-slate-50 transition-colors">
+          {copied ? 'Copied' : 'Copy ID for MCP'}
+        </button>
+        <button onClick={onEdit}
+          className="px-3 py-2 rounded-lg text-xs font-semibold border border-slate-200 text-slate-700 hover:bg-slate-50 transition-colors">
+          Edit
+        </button>
+      </div>
+    </div>
+  );
+};
+
 function resolveTypeKey(artifact: SavedArtifact): string {
   const t = (artifact.type ?? artifact.meta?.type ?? '').toLowerCase().trim();
   return t in ARTIFACT_TYPE_MAP ? t : 'other';
@@ -2695,6 +2903,30 @@ function ArtifactsPanel({
   const [flashId, setFlashId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [viewingArtifact, setViewingArtifact] = useState<SavedArtifact | null>(null);
+
+  // The table's own controls. Sorting defaults to most-recently-opened because
+  // that is the question you ask most; everything else is a click away.
+  type SortKey = 'title' | 'summary' | 'topic' | 'opened';
+  const [sortKey, setSortKey] = useState<SortKey>('opened');
+  const [sortDir, setSortDir] = useState<1 | -1>(-1);
+  const [topicFilter, setTopicFilter] = useState<string | null>(null);
+  const [neverOnly, setNeverOnly] = useState(false);
+  const [noSummaryOnly, setNoSummaryOnly] = useState(false);
+  // The row whose reader panel is open. Null means the table has the full width.
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+
+  const toggleSort = (k: SortKey) => {
+    if (sortKey === k) setSortDir((d) => (d === 1 ? -1 : 1));
+    else { setSortKey(k); setSortDir(k === 'opened' ? -1 : 1); }
+  };
+  // Filters are mutually exclusive on purpose: stacking "never opened" with a
+  // shelf gives you an empty table and no clue why.
+  const pickChip = (next: { topic?: string | null; never?: boolean; noSummary?: boolean }) => {
+    setTopicFilter(next.topic ?? null);
+    setNeverOnly(next.never ?? false);
+    setNoSummaryOnly(next.noSummary ?? false);
+    setSelectedId(null);
+  };
   const [viewingHtml, setViewingHtml] = useState<string | null>(null);
   const [viewingLoading, setViewingLoading] = useState(false);
 
@@ -2854,12 +3086,30 @@ function ArtifactsPanel({
     return q.split(/\s+/).every((word) => hay.includes(word));
   });
 
-  // Sort: most recently viewed or created first
-  const sorted = [...filtered].sort((a, b) => {
-    const av = a.lastViewedAt ? new Date(a.lastViewedAt).getTime() : new Date(a.createdAt).getTime();
-    const bv = b.lastViewedAt ? new Date(b.lastViewedAt).getTime() : new Date(b.createdAt).getTime();
-    return bv - av;
+  // Chip filters sit on top of the keyword/tag filter above.
+  const chipped = filtered.filter((a) => {
+    if (topicFilter && (a.topic || '').trim() !== topicFilter) return false;
+    if (neverOnly && a.lastViewedAt) return false;
+    if (noSummaryOnly && a.summary) return false;
+    return true;
   });
+
+  // Sort by whichever column header was last clicked. 'opened' falls back to
+  // createdAt so a never-opened artifact still has a position rather than
+  // collapsing to epoch zero and pinning itself to one end forever.
+  const openedAt = (a: SavedArtifact) =>
+    new Date(a.lastViewedAt || a.createdAt).getTime();
+  const sortValue = (a: SavedArtifact): string | number =>
+    sortKey === 'title' ? a.title.toLowerCase()
+    : sortKey === 'summary' ? (a.summary || '').toLowerCase()
+    : sortKey === 'topic' ? (a.topic || '').trim().toLowerCase()
+    : openedAt(a);
+  const sorted = [...chipped].sort((a, b) => {
+    const x = sortValue(a), y = sortValue(b);
+    return (x < y ? -1 : x > y ? 1 : 0) * sortDir;
+  });
+
+  const selected = sorted.find((a) => a.id === selectedId) ?? null;
 
   // Shelve by topic — what the artifact is ABOUT. You go looking for "the
   // Meridian one", never "the handoff one", so subject is the shelf and type
@@ -3031,12 +3281,49 @@ function ArtifactsPanel({
         </button>
       </div>
 
+      {/* Chips. The shelves survive here as a FILTER rather than as ten headers
+          over an average of two rows each — A's grouping without A's vertical
+          cost. "Needs summary" and "Never opened" are library hygiene made
+          clickable; both were invisible before. */}
+      {inDomain.length > 0 && (
+        <div className="flex items-center gap-1.5 flex-wrap">
+          <Chip label={`All ${inDomain.length}`} on={!topicFilter && !neverOnly && !noSummaryOnly}
+            onClick={() => pickChip({})} />
+          {inDomain.some((a) => !a.lastViewedAt) && (
+            <Chip label="Never opened" count={inDomain.filter((a) => !a.lastViewedAt).length}
+              on={neverOnly} onClick={() => pickChip({ never: !neverOnly })} />
+          )}
+          {inDomain.some((a) => !a.summary) && (
+            <Chip label="Needs summary" count={inDomain.filter((a) => !a.summary).length}
+              on={noSummaryOnly} onClick={() => pickChip({ noSummary: !noSummaryOnly })} />
+          )}
+          <span className="w-px h-4 bg-slate-200 mx-1" />
+          {topicKeys.map((t) => (
+            <Chip key={t} label={t} count={grouped[t].length} on={topicFilter === t}
+              onClick={() => pickChip({ topic: topicFilter === t ? null : t })} />
+          ))}
+        </div>
+      )}
 
       {sorted.length === 0 ? (
         <div className="flex-1 flex flex-col items-center justify-center text-center gap-3">
           <div className="w-12 h-12 rounded-2xl bg-slate-100 flex items-center justify-center">
             <FileText size={22} className="text-slate-400" />
           </div>
+          {/* An empty table after a chip click is not an empty library, and
+              offering "Save your first artifact" there reads as data loss. */}
+          {inDomain.length > 0 ? (
+            <>
+              <p className="text-slate-500 font-medium">Nothing matches that filter</p>
+              <button
+                onClick={() => { pickChip({}); setSearchQuery(''); setActiveTagFilter(null); }}
+                className="mt-1 px-4 py-2 rounded-lg text-sm font-medium border border-slate-200 text-slate-600 hover:bg-slate-50 transition-colors"
+              >
+                Clear filters
+              </button>
+            </>
+          ) : (
+          <>
           <p className="text-slate-500 font-medium">No saved artifacts yet</p>
           <p className="text-slate-400 text-sm max-w-xs">
             Save a Claude artifact URL here to open it instantly as a native window.
@@ -3048,60 +3335,93 @@ function ArtifactsPanel({
             <Plus size={14} />
             Save your first artifact
           </button>
+          </>
+          )}
         </div>
       ) : (
-        <div className="flex-1 overflow-y-auto pb-4 max-w-3xl">
-          {showGrouped ? (
-            topicKeys.map((topic) => (
-              <div key={topic} className="mb-6">
-                <div className="flex items-baseline gap-2 mb-1 px-3">
-                  <h3
-                    className={`text-[11px] font-bold uppercase tracking-widest ${
-                      topic === UNFILED ? 'text-slate-400' : 'text-slate-700'
-                    }`}
-                  >
-                    {topic}
-                  </h3>
-                  <span className="text-[10px] text-slate-400 tabular-nums">{grouped[topic].length}</span>
-                </div>
-                {grouped[topic].map((artifact) => (
-                  <ArtifactRow key={artifact.id} artifact={artifact} showType />
-                ))}
-              </div>
-            ))
-          ) : (
-            <div>
-              <p className="text-[11px] text-slate-400 mb-2 px-3">
-                {sorted.length} result{sorted.length !== 1 ? 's' : ''}
-              </p>
-              {sorted.map((artifact) => (
-                <ArtifactRow key={artifact.id} artifact={artifact} showType />
-              ))}
-            </div>
+        <div className="flex-1 flex min-h-0">
+          {/* The table. No max-width: this is a SCANNING column, not a reading
+              one. It used to carry max-w-3xl (768px), copied from the artifact
+              VIEWER where that cap is correct for prose — which capped the list
+              at a third of the window and truncated every summary to protect
+              whitespace that held nothing. */}
+          <div className="flex-1 min-w-0 overflow-auto pb-4">
+            {/* table-fixed is load-bearing: without it a table sizes to its CONTENT,
+                  the percentage widths become suggestions, and `truncate` never
+                  engages because the cell just grows. That is what put a
+                  horizontal scrollbar under the list. */}
+            {/* The floor matters: the column percentages are measured against a
+                  wide window (the longest title renders at 356px, the longest
+                  summary at 680px). Below about 880px those shares crush titles
+                  to three characters, so the table scrolls instead — a scrollbar
+                  is a better failure than unreadable rows. */}
+            <table className="w-full min-w-[880px] table-fixed border-collapse text-sm">
+              <thead>
+                <tr>
+                  <SortHeader label="Artifact"     k="title"   width="24%" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} />
+                  <SortHeader label="What it says" k="summary" width="41%" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} />
+                  <SortHeader label="Shelf"        k="topic"   width="13%" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} />
+                  <SortHeader label="Opened"       k="opened"  width="14%" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} align="right" />
+                </tr>
+              </thead>
+              <tbody>
+                {(() => {
+                  // Shelf separators appear only when you sort BY shelf, so the
+                  // grouped view survives as something you ask for rather than
+                  // ten permanent headers over an average of two rows each.
+                  let lastShelf: string | null = null;
+                  return sorted.map((artifact) => {
+                    const shelf = (artifact.topic || '').trim() || UNFILED;
+                    const sep = sortKey === 'topic' && shelf !== lastShelf;
+                    if (sep) lastShelf = shelf;
+                    return (
+                      <React.Fragment key={artifact.id}>
+                        {sep && (
+                          <tr>
+                            <td colSpan={4} className="pt-4 pb-1.5 px-2.5 text-[10px] font-bold uppercase tracking-widest text-slate-400">
+                              {shelf}
+                            </td>
+                          </tr>
+                        )}
+                        <ArtifactTableRow
+                          artifact={artifact}
+                          selected={artifact.id === selectedId}
+                          flashing={flashId === artifact.id}
+                          onSelect={() => setSelectedId((id) => (id === artifact.id ? null : artifact.id))}
+                        />
+                      </React.Fragment>
+                    );
+                  });
+                })()}
+              </tbody>
+            </table>
+          </div>
+
+          {/* Reader. Costs nothing until a row is picked, which is the whole
+              difference from the hover preview it replaces: that one reserved
+              half the window permanently and filled it only while the pointer
+              happened to be still. */}
+          {selected && (
+            <aside className="w-[460px] shrink-0 border-l border-slate-200 overflow-y-auto">
+              <ArtifactReader
+                artifact={selected}
+                onClose={() => setSelectedId(null)}
+                onOpen={() => handleCardClick(selected)}
+                onCopyId={(e) => handleCopyId(e, selected.id)}
+                copied={copiedId === selected.id}
+                onEdit={() => onEdit(selected)}
+              />
+            </aside>
           )}
         </div>
       )}
 
-      {/* Hover preview — a scaled render of the real page, pointer-events off
-          so it never swallows the click that opens it. Hidden while the full
-          viewer is up, where it would just be a worse copy of what's on screen. */}
-      {preview && !viewingArtifact && (
-        <div className="fixed right-6 top-1/2 -translate-y-1/2 z-[150] pointer-events-none">
-          <div className="w-[300px] h-[380px] rounded-xl border border-slate-200 bg-white shadow-2xl overflow-hidden">
-            <iframe
-              key={preview.id}
-              srcDoc={preview.html}
-              sandbox="allow-same-origin"
-              title="Artifact preview"
-              tabIndex={-1}
-              className="origin-top-left border-0"
-              style={{ width: 1200, height: 1520, transform: 'scale(0.25)' }}
-            />
-          </div>
-        </div>
-      )}
+      {/* The hover preview that used to live here is gone. It reserved the
+          right-hand half of the window permanently and filled it only while the
+          pointer happened to rest on a row, and hover-to-preview fights
+          click-to-select on a dense table — you get flicker running down the
+          list. Clicking a row opens the reader instead. */}
 
-      {/* In-app artifact viewer */}
       {viewingArtifact && (
         <div className="fixed inset-0 z-[200] flex" onClick={() => { setViewingArtifact(null); setViewingHtml(null); }}>
           <div className="flex-1 bg-black/40 backdrop-blur-sm" />
