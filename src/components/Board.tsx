@@ -487,8 +487,21 @@ export const Board: React.FC<BoardProps> = ({ onAIEntryClick, highlightTaskId, o
           reorderStarredTasks(task.date, reordered.map(t => t.id));
         }
       } else {
-        // Normal move to different day
-        updateTask(task.id, { date: overTask.date });
+        // Dropped onto another card: land in THAT card's day AND that card's
+        // band. Carrying the band over matters for safety as much as for
+        // sense — without it a card from "If there's time" kept band='later'
+        // and arrived hidden in its new day, which is the same vanishing act
+        // the unstar bug caused, just by a different route. Dropping onto a
+        // visible card must always leave you visible.
+        updateTask(task.id, {
+          date: overTask.date,
+          band: overTask.band === 'later' ? 'later' : 'then',
+          // The target's Focus slot is not transferable: that cap is per-day
+          // and is earned by starring, never by landing next to a starred card.
+          ...(task.starredDate && task.date !== overTask.date
+            ? { starredDate: null, starredRank: null }
+            : {}),
+        });
       }
     }
   };
