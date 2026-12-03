@@ -195,8 +195,17 @@ export const Column: React.FC<ColumnProps> = ({
   const focusTasks = activeTasks
     .filter((t) => t.starredDate === dateStr)
     .sort((a, b) => (a.starredRank || 999) - (b.starredRank || 999));
-  const thenTasks = activeTasks.filter((t) => t.starredDate !== dateStr && t.band === 'then');
-  const restTasks = activeTasks.filter((t) => t.starredDate !== dateStr && t.band !== 'then');
+  // The bottom band is opt-IN ('later'), never the default.
+  //
+  // It used to be the other way round — anything without a band fell to the
+  // bottom — and because that band is collapsed, a card with no band was simply
+  // invisible. Unstarring dropped a card straight into it and looked exactly
+  // like a delete. Any task arriving without a band (from MCP, the phone, an
+  // older row) would have done the same.
+  //
+  // So: no band means Then. Disappearing from view has to be chosen.
+  const thenTasks = activeTasks.filter((t) => t.starredDate !== dateStr && t.band !== 'later');
+  const restTasks = activeTasks.filter((t) => t.starredDate !== dateStr && t.band === 'later');
 
   // Collapsed by default so the bottom band is visible without being loud —
   // but never when it is the only thing in the day, or the column reads empty.
@@ -339,18 +348,16 @@ export const Column: React.FC<ColumnProps> = ({
                   {thenTasks.map(card)}
                 </BandDropZone>
 
-                {restTasks.length > 0 && (
-                  <>
-                    <BandHeader
-                      label="If there's time"
-                      count={restTasks.length}
-                      collapsible
-                      collapsed={!showRest}
-                      onToggle={() => setRestCollapsed((c) => !c)}
-                    />
-                    {showRest && restTasks.map(card)}
-                  </>
-                )}
+                <BandDropZone id={`${dateStr}::later`} active={restTasks.length > 0}>
+                  <BandHeader
+                    label="If there's time"
+                    count={restTasks.length}
+                    collapsible
+                    collapsed={!showRest}
+                    onToggle={() => setRestCollapsed((c) => !c)}
+                  />
+                  {showRest && restTasks.map(card)}
+                </BandDropZone>
               </>
             );
           })()}

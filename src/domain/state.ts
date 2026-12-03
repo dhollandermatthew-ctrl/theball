@@ -65,10 +65,13 @@ function serializeTaskForTurso(data: Partial<Task>): any {
   starredDate?: string | null; // "2026-03-03" when starred for that day
   starredRank?: number | null; // 1, 2, or 3 - order of importance
 
-  // Band within the day. Focus is starredDate/starredRank above (hard cap 3);
-  // 'then' is the soft-capped middle band; null/undefined is the uncapped
-  // "If there's time" band at the bottom.
-  band?: 'then' | null;
+  // Band within the day. Focus is starredDate/starredRank above (hard cap 3).
+  // 'later' is the uncapped, collapsed "If there's time" band at the bottom.
+  // ANYTHING ELSE — 'then', null, undefined, a value from an older row — is the
+  // soft-capped middle band, which is visible. The bottom band is opt-in on
+  // purpose: it is collapsed, so a card that lands there by default rather than
+  // by choice has effectively been deleted from view.
+  band?: 'then' | 'later' | null;
 
   // ✅ Links & file attachments
   urls?: string[];
@@ -493,8 +496,9 @@ export const defaultState: Pick<
           if (task) {
             task.starredDate = date;
             task.starredRank = nextRank;
-            // It is in Focus now, so it is no longer in Then.
-            task.band = null;
+            // Deliberately does NOT touch band. A starred task is shown in
+            // Focus regardless of its band, and leaving the band alone means
+            // unstarring puts the card back exactly where it came from.
           }
 
           // ✅ Backup to localStorage immediately
@@ -504,7 +508,7 @@ export const defaultState: Pick<
             type: "update",
             table: "tasks",
             id,
-            data: { starredDate: date, starredRank: nextRank, band: null },
+            data: { starredDate: date, starredRank: nextRank },
           });
         });
 

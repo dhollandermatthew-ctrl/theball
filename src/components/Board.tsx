@@ -429,6 +429,17 @@ export const Board: React.FC<BoardProps> = ({ onAIEntryClick, highlightTaskId, o
         return;
       }
 
+      // Demote into the collapsed bottom band — the only way a card gets
+      // there, and always a deliberate drag.
+      if (weekKeys.includes(bandDate) && bandName === 'later') {
+        updateTask(task.id, {
+          band: 'later',
+          ...(task.date !== bandDate ? { date: bandDate } : {}),
+          ...(task.starredDate ? { starredDate: null, starredRank: null } : {}),
+        });
+        return;
+      }
+
       if (weekKeys.includes(bandDate) && bandName === 'then') {
         updateTask(task.id, {
           band: 'then',
@@ -443,9 +454,10 @@ export const Board: React.FC<BoardProps> = ({ onAIEntryClick, highlightTaskId, o
       }
     }
 
-    // Dropped directly on a column background → the uncapped bottom band.
+    // Dropped on the column background → the day's visible middle band.
+    // Never the collapsed one: a plain drop between days must not hide a card.
     if (weekKeys.includes(overId)) {
-      updateTask(task.id, { date: overId, band: null });
+      updateTask(task.id, { date: overId, band: 'then' });
       return;
     }
   
