@@ -75,6 +75,35 @@ const collisionWithNextWeekPriority: CollisionDetection = (args) => {
     });
     if (hits.length > 0) return hits;
   }
+
+  // Resolve by pointer, bands first.
+  //
+  // rectIntersection picks whichever droppable the dragged card overlaps most,
+  // and a column wraps its bands and is many times their size — so the column
+  // won essentially every time and a drop onto a band quietly became "same day,
+  // no change", which reads as the card jumping back.
+  //
+  // Bands are tested BEFORE cards, which looks backwards but is not: a band's
+  // target is its 27px header, and the two end headers are pinned to the top
+  // and bottom of the column's scroller, so cards slide underneath them.
+  // pointerWithin compares rectangles and knows nothing about what is painted
+  // on top, so testing cards first handed the drop to whichever card happened
+  // to be sitting behind the pinned header. The headers are small and
+  // deliberate; everything else in the column is card, so giving them priority
+  // costs no reordering precision.
+  const typeOf = (c: (typeof args.droppableContainers)[number]) =>
+    (c.data?.current as { type?: string } | undefined)?.type;
+
+  const bands = args.droppableContainers.filter((c) => typeOf(c) === "Band");
+  const bandHits = pointerWithin({ ...args, droppableContainers: bands });
+  if (bandHits.length > 0) return bandHits;
+
+  const cards = args.droppableContainers.filter(
+    (c) => typeOf(c) !== "Column" && typeOf(c) !== "Band" && c.id !== "move-next-week-zone"
+  );
+  const cardHits = pointerWithin({ ...args, droppableContainers: cards });
+  if (cardHits.length > 0) return cardHits;
+
   return rectIntersection(args);
 };
 
@@ -393,7 +422,6 @@ export const Board: React.FC<BoardProps> = ({ onAIEntryClick, highlightTaskId, o
   const onDragEnd = (e: DragEndEvent) => {
     const { over, active } = e;
     const task = activeTask;
-  
     setActiveTask(null);
   
   
@@ -424,7 +452,15 @@ export const Board: React.FC<BoardProps> = ({ onAIEntryClick, highlightTaskId, o
       // the same cap as the star button: a 4th drop bumps the lowest-ranked
       // one down to Then rather than quietly overfilling the band.
       if (weekKeys.includes(bandDate) && bandName === 'focus') {
-        if (task.date !== bandDate) updateTask(task.id, { date: bandDate });
+        // A card promoted out of the collapsed bottom band must not keep
+        // band: 'later' — unstarring it later would drop it straight back into
+        // the hidden band, which is indistinguishable from the card vanishing.
+        if (task.date !== bandDate || task.band === 'later') {
+          updateTask(task.id, {
+            ...(task.date !== bandDate ? { date: bandDate } : {}),
+            ...(task.band === 'later' ? { band: 'then' as const } : {}),
+          });
+        }
         const res = starTask(task.id, bandDate);
         if (!res.success && res.message) alert(res.message);
         return;
@@ -487,6 +523,24 @@ export const Board: React.FC<BoardProps> = ({ onAIEntryClick, highlightTaskId, o
           
           reorderStarredTasks(task.date, reordered.map(t => t.id));
         }
+      } else if (
+        overTask.starredDate === overTask.date &&
+        task.starredDate !== overTask.date
+      ) {
+        // Dropped onto a card that is in Focus → join Focus. This used to fall
+        // through to a plain move, so dropping onto a starred card looked like
+        // nothing happened. Routed through starTask, so the cap still holds and
+        // a 4th drop bumps the lowest-ranked card down to Then.
+        // Same reason as the Focus strip: clear 'later' on the way up, or
+        // unstarring would hide the card in the collapsed band.
+        if (task.date !== overTask.date || task.band === 'later') {
+          updateTask(task.id, {
+            ...(task.date !== overTask.date ? { date: overTask.date } : {}),
+            ...(task.band === 'later' ? { band: 'then' as const } : {}),
+          });
+        }
+        const res = starTask(task.id, overTask.date);
+        if (!res.success && res.message) alert(res.message);
       } else if (
         task.date === overTask.date &&
         task.starredDate !== task.date &&
@@ -573,7 +627,16 @@ export const Board: React.FC<BoardProps> = ({ onAIEntryClick, highlightTaskId, o
         collisionDetection={collisionWithNextWeekPriority}
         onDragStart={onDragStart}
         onDragEnd={onDragEnd}
-        autoScroll={false}
+        // Auto-scroll was off entirely, which is why a column's lower bands
+        // were unreachable: in a busy day "If there's time" sits hundreds of
+        // pixels below the fold and dragging towards it did nothing. It is
+        // restricted to the columns' own vertical scrollers — the board's
+        // horizontal scroller is driven by ScrollMonitor, and letting dnd-kit
+        // also drive it made the week slide around under the cursor.
+        autoScroll={{
+          canScroll: (el) =>
+            el instanceof HTMLElement && el.classList.contains('column-scroll'),
+        }}
         >
           <ScrollMonitor scrollRef={scrollRef} />
           <MoveToNextWeekDropZone active={!!activeTask} />

@@ -70,8 +70,17 @@ interface ColumnProps {
 const FOCUS_CAP = 3;
 const THEN_CAP = 4;
 
+// A band's header IS its drop target.
+//
+// It used to be a separate 28px strip underneath. That failed for the reason
+// the strip was invisible to the user in the first place: in a busy column the
+// bottom band sits 700px below the fold, and with autoScroll off there was no
+// way to drag down to it at all. Two changes fix that together — the header
+// carries the droppable (a real, labelled target you can see and aim at), and
+// `stick` pins the two end bands to the top and bottom of the column's
+// scroller so both are on screen at every scroll position.
 const BandHeader = ({
-  label, count, cap, hard, collapsible, collapsed, onToggle,
+  label, count, cap, hard, collapsible, collapsed, onToggle, dropId, stick,
 }: {
   label: string;
   count: number;
@@ -80,13 +89,21 @@ const BandHeader = ({
   collapsible?: boolean;
   collapsed?: boolean;
   onToggle?: () => void;
+  dropId: string;
+  stick?: 'top' | 'bottom';
 }) => {
   const over = cap !== undefined && count > cap;
+  const { setNodeRef, isOver } = useDroppable({ id: dropId, data: { type: 'Band' } });
   return (
     <div
+      ref={setNodeRef}
       className={cn(
-        'flex items-center gap-2 pt-2 pb-1 px-1 select-none',
-        collapsible && 'cursor-pointer'
+        'flex items-center gap-2 pt-2 pb-1 px-1 select-none rounded-md transition-colors',
+        collapsible && 'cursor-pointer',
+        // Pinned bands need an opaque backdrop or the cards scroll through them.
+        stick === 'top' && 'sticky top-0 z-10 bg-white/95 backdrop-blur-sm',
+        stick === 'bottom' && 'sticky bottom-0 z-10 bg-white/95 backdrop-blur-sm',
+        isOver && 'bg-slate-100 ring-2 ring-inset ring-slate-300'
       )}
       onClick={collapsible ? onToggle : undefined}
     >
@@ -118,28 +135,6 @@ const BandHeader = ({
         <span className="text-[10px] font-semibold tabular-nums text-slate-300">{count}</span>
       )}
       <div className="h-px bg-slate-100 flex-1" />
-    </div>
-  );
-};
-
-// A band you can drop onto. Then is the one that needs it: dropping a card here
-// commits it to the middle band, and dropping it on the column background (or
-// another day) takes it back out. Focus is entered by starring, not by dropping,
-// so the cap keeps its meaning.
-const BandDropZone: React.FC<{ id: string; active: boolean; children: React.ReactNode }> = ({
-  id, active, children,
-}) => {
-  const { setNodeRef, isOver } = useDroppable({ id, data: { type: 'Band' } });
-  return (
-    <div
-      ref={setNodeRef}
-      className={cn(
-        'flex flex-col gap-2 rounded-lg transition-colors',
-        isOver && 'bg-slate-50 ring-2 ring-inset ring-slate-200',
-        !active && !isOver && 'min-h-[2.25rem]'
-      )}
-    >
-      {children}
     </div>
   );
 };
@@ -310,7 +305,7 @@ export const Column: React.FC<ColumnProps> = ({
       <div
         ref={setNodeRef}
         className={cn(
-          'flex-1 p-3 overflow-y-auto flex flex-col gap-2 transition-colors',
+          'column-scroll flex-1 p-3 overflow-y-auto flex flex-col gap-2 transition-colors',
           isOver && cn(categoryStyles.softBg, 'ring-2 ring-inset', categoryStyles.border)
         )}
       >
@@ -347,26 +342,34 @@ export const Column: React.FC<ColumnProps> = ({
                     not hand you a fourth. Counting only the open ones would
                     show "2/3" on a day that is actually full, and then bump
                     something when you starred the next. */}
-                <BandDropZone id={`${dateStr}::focus`} active={focusTasks.length > 0}>
-                  <BandHeader label="Focus" count={totalStarred} cap={FOCUS_CAP} hard />
-                  {focusTasks.map(card)}
-                </BandDropZone>
+                <BandHeader
+                  label="Focus"
+                  count={totalStarred}
+                  cap={FOCUS_CAP}
+                  hard
+                  dropId={`${dateStr}::focus`}
+                  stick="top"
+                />
+                {focusTasks.map(card)}
 
-                <BandDropZone id={`${dateStr}::then`} active={thenTasks.length > 0}>
-                  <BandHeader label="Then" count={thenTasks.length} cap={THEN_CAP} />
-                  {thenTasks.map(card)}
-                </BandDropZone>
+                <BandHeader
+                  label="Then"
+                  count={thenTasks.length}
+                  cap={THEN_CAP}
+                  dropId={`${dateStr}::then`}
+                />
+                {thenTasks.map(card)}
 
-                <BandDropZone id={`${dateStr}::later`} active={restTasks.length > 0}>
-                  <BandHeader
-                    label="If there's time"
-                    count={restTasks.length}
-                    collapsible
-                    collapsed={!showRest}
-                    onToggle={() => setRestCollapsed((c) => !c)}
-                  />
-                  {showRest && restTasks.map(card)}
-                </BandDropZone>
+                <BandHeader
+                  label="If there's time"
+                  count={restTasks.length}
+                  collapsible
+                  collapsed={!showRest}
+                  onToggle={() => setRestCollapsed((c) => !c)}
+                  dropId={`${dateStr}::later`}
+                  stick="bottom"
+                />
+                {showRest && restTasks.map(card)}
               </>
             );
           })()}
