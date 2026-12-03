@@ -2929,6 +2929,52 @@ function ArtifactsPanel({
   };
   const [viewingHtml, setViewingHtml] = useState<string | null>(null);
   const [viewingLoading, setViewingLoading] = useState(false);
+  // Presentation mode: the artifact alone, edge to edge. P in, Esc out.
+  const [presenting, setPresenting] = useState(false);
+  const viewerFrame = useRef<HTMLIFrameElement | null>(null);
+
+  const closeViewer = () => { setViewingArtifact(null); setViewingHtml(null); setPresenting(false); };
+
+  // The artifact renders from srcDoc with allow-same-origin, so once you click
+  // into the page itself the keystroke lands on ITS document and never reaches
+  // ours — which is exactly when you would reach for P, having just scrolled
+  // the thing you want to present. So the handler goes inside the frame too.
+  //
+  // It has to be attached on LOAD, not when this effect runs: at that point the
+  // frame still holds its initial blank document, and srcDoc replaces the whole
+  // document a tick later, taking any listener on it with it.
+  const keyHandler = useRef<(e: KeyboardEvent) => void>(() => {});
+  const frameKeyProxy = useRef((e: Event) => keyHandler.current(e as KeyboardEvent));
+  const attachFrameKeys = (frame: HTMLIFrameElement | null) => {
+    try { frame?.contentDocument?.addEventListener('keydown', frameKeyProxy.current); }
+    catch { /* cross-origin — the window listener still covers the chrome */ }
+  };
+
+  useEffect(() => {
+    if (!viewingArtifact) return;
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) return;
+      if (e.key === 'p' || e.key === 'P') { e.preventDefault(); setPresenting((v) => !v); }
+      else if (e.key === 'Escape') {
+        e.preventDefault();
+        // Esc steps out one level at a time: presentation first, then the
+        // viewer. Closing both at once loses your place in the library.
+        //
+        // Read `presenting` straight from the closure rather than branching
+        // inside a setState updater — an updater is render-phase and React
+        // may run it twice, so closing the viewer from in there fires the
+        // side effect twice and the two levels collapse into one.
+        if (presenting) setPresenting(false);
+        else closeViewer();
+      }
+    };
+    keyHandler.current = onKey;
+    window.addEventListener('keydown', onKey);
+    // Covers the case where the frame finished loading before this ran.
+    attachFrameKeys(viewerFrame.current);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [viewingArtifact, viewingHtml, presenting]);
 
   // Hover preview. Titles and one summary line only go so far when half the
   // library is a wall of V4 documents — seeing the page is how you tell them
@@ -3423,14 +3469,20 @@ function ArtifactsPanel({
           list. Clicking a row opens the reader instead. */}
 
       {viewingArtifact && (
-        <div className="fixed inset-0 z-[200] flex" onClick={() => { setViewingArtifact(null); setViewingHtml(null); }}>
-          <div className="flex-1 bg-black/40 backdrop-blur-sm" />
+        <div className="fixed inset-0 z-[200] flex" onClick={closeViewer}>
+          {!presenting && <div className="flex-1 bg-black/40 backdrop-blur-sm" />}
           <div
-            className="w-[72%] max-w-5xl h-full bg-white flex flex-col shadow-2xl"
+            className={cn(
+              'h-full bg-white flex flex-col transition-[width] duration-200',
+              presenting ? 'w-full max-w-none' : 'w-[72%] max-w-5xl shadow-2xl'
+            )}
             onClick={(e) => e.stopPropagation()}
           >
-            {/* Viewer header */}
-            <div className="flex items-start justify-between gap-3 px-5 py-4 border-b border-slate-100 shrink-0">
+            {/* Viewer header — the first thing presentation mode gets rid of. */}
+            <div className={cn(
+              'flex items-start justify-between gap-3 px-5 py-4 border-b border-slate-100 shrink-0',
+              presenting && 'hidden'
+            )}>
               <div className="flex-1 min-w-0">
                 {(() => {
                   const typeInfo = resolveType(viewingArtifact);
@@ -3476,14 +3528,39 @@ function ArtifactsPanel({
                     Claude
                   </button>
                 )}
+                {/* Discoverability: nobody guesses a hotkey. The button says
+                    what the key is, so it only has to be read once. */}
                 <button
-                  onClick={() => { setViewingArtifact(null); setViewingHtml(null); }}
+                  onClick={() => setPresenting(true)}
+                  title="Presentation mode (P)"
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-medium transition-colors"
+                >
+                  Present
+                  <kbd className="text-[9px] font-semibold text-slate-400 border border-slate-200 rounded px-1 py-0.5">P</kbd>
+                </button>
+                <button
+                  onClick={closeViewer}
                   className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 transition-colors"
                 >
                   <X size={16} />
                 </button>
               </div>
             </div>
+
+            {/* With the header gone there is nothing on screen telling you how
+                to get out, so say it — briefly, and over the top corner where
+                it cannot cover the artifact's own title. */}
+            {presenting && (
+              <button
+                onClick={() => setPresenting(false)}
+                className="fixed top-4 right-4 z-10 flex items-center gap-2 px-3 py-1.5 rounded-lg
+                           bg-slate-900/70 text-white text-[11px] font-medium backdrop-blur-sm
+                           opacity-40 hover:opacity-100 transition-opacity"
+              >
+                Exit
+                <kbd className="text-[9px] font-semibold border border-white/30 rounded px-1 py-0.5">esc</kbd>
+              </button>
+            )}
 
             {/* Viewer body */}
             <div className="flex-1 overflow-hidden">
@@ -3493,6 +3570,8 @@ function ArtifactsPanel({
                 </div>
               ) : viewingHtml ? (
                 <iframe
+                  ref={viewerFrame}
+                  onLoad={(e) => attachFrameKeys(e.currentTarget)}
                   srcDoc={viewingHtml}
                   className="w-full h-full border-0"
                   sandbox="allow-scripts allow-same-origin"
