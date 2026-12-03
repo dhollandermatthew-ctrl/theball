@@ -22,6 +22,12 @@ export const tasks = sqliteTable("tasks", {
   starredDate: text("starredDate"),
   starredRank: integer("starredRank"),
 
+  // Which band of the day this sits in. null = the uncapped "If there's time"
+  // band; 'then' = the soft-capped middle band. The top band (Focus) is not
+  // stored here — it is starredDate/starredRank, which already has a hard cap
+  // of 3 and predates this.
+  band: text("band"),
+
   // ✅ Links & attachments (JSON arrays stored as text)
   urls: text("urls"),           // JSON: string[]
   attachments: text("attachments"), // JSON: Array<{name: string, path: string}>

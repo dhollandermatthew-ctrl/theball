@@ -20,7 +20,7 @@ const ARTIFACTS_DIR = join(
 );
 
 const ARTIFACT_TYPES = ['understand', 'breakdown', 'handoff', 'prep', 'overview', 'decision', 'reference', 'other'];
-const ARTIFACT_DOMAINS = ['work', 'personal'];
+const ARTIFACT_DOMAINS = ['work', 'practice', 'personal'];
 
 function parseEnv(path) {
   try {
@@ -52,7 +52,7 @@ const tagsRaw = getArg('tags') || '';
 const htmlFile = getArg('html-file');
 
 if (!url || !title) {
-  console.error('Usage: push-artifact.mjs --url <url> --title <title> --type <type> [--domain work|personal] [--topic "<subject shelf>"] [--summary <=120 chars] [--description <desc>] [--tags <tag1,tag2>] [--html-file <path>]');
+  console.error('Usage: push-artifact.mjs --url <url> --title <title> --type <type> [--domain work|practice|personal] [--topic "<subject shelf>"] [--summary <=120 chars] [--description <desc>] [--tags <tag1,tag2>] [--html-file <path>]');
   process.exit(1);
 }
 if (!ARTIFACT_TYPES.includes(type)) {
@@ -113,10 +113,12 @@ const client = createClient({ url: dbUrl, authToken });
 const id = Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
 const createdAt = new Date().toISOString();
 
-// Personal artifacts are Matthew's own, so their content may live in the
-// database where he can get at it later. Work artifacts are company material:
-// path only, content stays on this machine. Never widen this condition.
-const storeContent = domain === 'personal' && filePath;
+// The domains Matthew OWNS may keep their content in the database where he can
+// get at it later: 'personal' (his life) and 'practice' (his own method — the
+// processes and playbooks he is defining). Work artifacts are company material:
+// path only, content stays on this machine. Never widen this to cover 'work'.
+const DOMAINS_KEPT_IN_DB = ['personal', 'practice'];
+const storeContent = DOMAINS_KEPT_IN_DB.includes(domain) && filePath;
 const htmlForDb = storeContent ? readFileSync(filePath, 'utf8') : null;
 
 await client.execute({

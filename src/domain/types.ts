@@ -251,8 +251,30 @@
     | 'understand' | 'breakdown' | 'handoff' | 'prep'
     | 'overview' | 'decision' | 'reference' | 'other';
 
-  // Orthogonal to type: a decision can be work or personal.
-  export type ArtifactDomain = 'work' | 'personal';
+  // Orthogonal to type: a decision can be work, personal or practice.
+  //
+  // The line this draws is OWNERSHIP, not subject matter:
+  //   work     — company material. Client work, product internals, roadmaps,
+  //              anything belonging to Rezolve. Lives on disk; only its path
+  //              goes to the database.
+  //   practice — Matthew's own method. Processes, playbooks and operating
+  //              habits he is defining. Business-related, but his craft rather
+  //              than company IP, so it is his to carry.
+  //   personal — life outside work: home, money, career.
+  export type ArtifactDomain = 'work' | 'personal' | 'practice';
+
+  // THE content rule, in one place. The database is readable by anyone who
+  // extracts the .app bundle (the Turso token is inlined at build time), so
+  // whatever is stored there has effectively left the company boundary. Work
+  // artifacts therefore keep their content on disk and put only a path in the
+  // database.
+  //
+  // This predicate exists because the rule used to be restated inline at four
+  // separate call sites, and one of them drifted — which is how work-artifact
+  // HTML reached the database. Add a domain and you change this function, not
+  // four conditions. Never extend it to cover 'work'.
+  export const domainKeepsContentInDb = (d: ArtifactDomain | undefined): boolean =>
+    d === 'personal' || d === 'practice';
 
   export interface SavedArtifact {
     id: string;

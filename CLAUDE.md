@@ -233,11 +233,56 @@ The signing key (`TAURI_SIGNING_PRIVATE_KEY`) and all `VITE_*` env vars must be 
 
 ---
 
+## The Day: Focus / Then / If there's time
+
+A day column is three bands, and **position is the priority**. There is no
+priority badge on a card any more.
+
+| Band | Backed by | Cap |
+|---|---|---|
+| Focus | `starredDate` / `starredRank` | **3, hard** |
+| Then | `band = 'then'` | 4, soft (nags, never blocks) |
+| If there's time | `band = null` | none; collapsed by default |
+
+The P1/P2/P3 field still exists on the row and the AI quick-add still sets it,
+but **nothing reads it for ordering** and it is not shown. It was removed from
+the card because the data said it had stopped meaning anything: 69% of 1,796
+tasks were P1, and P2 finished no more often than P3 (64.2% vs 64.2% all-time).
+The star, capped at 3, finished 91.5% against 67.4%. The cap was doing the work,
+not the label. Re-introducing an uncapped label will reproduce the inflation.
+
+Sizing comes from measured throughput, not taste: median 4 completions per
+weekday over six months, p75 6, p90 8. Focus 3 + Then 4 = 7 committed sits
+between p75 and p90.
+
+Two rules that are easy to break:
+
+1. **The Focus counter counts completed starred tasks too**, because the cap
+   does. Counting only open ones shows "2/3" on a day that is full and then
+   bumps something when you star the next one.
+2. **New tasks are created with `band: 'then'`, never `null`.** The bottom band
+   is collapsed by default, so a card created straight into it is invisible —
+   and an invisible new card is indistinguishable from the refresh bug above.
+
+Starring a 4th task does not fail. It demotes the lowest-ranked open focus task
+to Then and reports which one moved. It only refuses when all three slots are
+held by *completed* tasks, since demoting those would rewrite the day.
+
+---
+
 ## Things to Be Careful About
 
 **Single-user app — no auth.** There is intentionally no login, no user ID, no row-level security. Do not add multi-user abstractions.
 
 **localStorage is machine-local.** The offline cache in localStorage is tied to the specific machine/browser profile where the app runs. It is not a sync target — Turso is. Do not treat localStorage as the source of truth; it is a read-ahead cache.
+
+**Artifact content in the database is domain-gated.** `domainKeepsContentInDb`
+in `types.ts` is the single source of truth: `personal` and `practice` keep their
+HTML in Turso; `work` is company material and stores only `file_path`. The rule
+used to be restated inline at four call sites and one drifted, which is how work
+HTML reached the database — change the predicate, never the call sites. The line
+is OWNERSHIP, not subject matter: `practice` is Matthew's own method (processes
+and playbooks he is defining), which is business-related but his to carry.
 
 **Env vars are baked into the frontend bundle.** `VITE_*` variables are inlined by Vite at build time. Anyone who extracts the `.app` bundle can read the Turso token. This is acceptable for a single-user personal app but means the Turso token should only grant access to this one database.
 

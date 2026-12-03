@@ -3,6 +3,7 @@
   import { immer } from "zustand/middleware/immer";
   import type { Goal, HealthData, BloodWorkRecord, WorkoutRecord, PersonalProfile, ProductKnowledgeItem, KnowledgeCommand, TranscriptRecord, SpeakerUtterance, UserCollection, SavedArtifact, StakeholderProfile, TalkTrack, Signal, SlackChannelConfig } from "./types";
 
+  import { domainKeepsContentInDb } from "./types";
   import { enqueue, triggerSync, getPendingIds, getRecentlyTouchedIds } from "@/db/sync";
   import { db, client } from "@/db/client";
   import { eq } from "drizzle-orm";
@@ -63,6 +64,11 @@ function serializeTaskForTurso(data: Partial<Task>): any {
   // ✅ Daily Focus (max 3 per day, ranked)
   starredDate?: string | null; // "2026-03-03" when starred for that day
   starredRank?: number | null; // 1, 2, or 3 - order of importance
+
+  // Band within the day. Focus is starredDate/starredRank above (hard cap 3);
+  // 'then' is the soft-capped middle band; null/undefined is the uncapped
+  // "If there's time" band at the bottom.
+  band?: 'then' | null;
 
   // ✅ Links & file attachments
   urls?: string[];
@@ -452,8 +458,27 @@ export const defaultState: Pick<
         console.log('[Star Debug] Total starred tasks for this date:', starredTasks.map(t => ({ id: t.id, title: t.title, status: t.status, rank: t.starredRank })));
         console.log('[Star Debug] Count:', starredTasks.length, 'Max: 3');
 
+        // The cap is the point of Focus, so it is never raised — but refusing
+        // the 4th star makes you fight the tool. Bump the lowest-ranked task
+        // down into Then instead, so promoting something visibly costs
+        // something. The tradeoff happens, rather than being declined.
+        let bumped: string | undefined;
         if (starredTasks.length >= 3) {
-          return { success: false, message: "Max 3 starred tasks per day" };
+          const lowest = [...starredTasks]
+            .filter((t) => t.status === 'todo')
+            .sort((a, b) => (b.starredRank || 0) - (a.starredRank || 0))[0];
+          // Every slot held by something already done: the day is spent, and
+          // demoting a completed task would rewrite history. Refuse instead.
+          if (!lowest) {
+            return { success: false, message: "All 3 focus slots are already done today" };
+          }
+          get().unstarTask(lowest.id);
+          get().updateTask(lowest.id, { band: 'then' });
+          bumped = lowest.title;
+          // unstarTask re-ranks the survivors, so re-read them.
+          const after = get().tasks.filter((t) => t.starredDate === date && t.id !== id);
+          starredTasks.length = 0;
+          starredTasks.push(...after);
         }
 
         // Assign next available rank (among ALL starred tasks)
@@ -468,6 +493,8 @@ export const defaultState: Pick<
           if (task) {
             task.starredDate = date;
             task.starredRank = nextRank;
+            // It is in Focus now, so it is no longer in Then.
+            task.band = null;
           }
 
           // ✅ Backup to localStorage immediately
@@ -477,11 +504,13 @@ export const defaultState: Pick<
             type: "update",
             table: "tasks",
             id,
-            data: { starredDate: date, starredRank: nextRank },
+            data: { starredDate: date, starredRank: nextRank, band: null },
           });
         });
 
-        return { success: true };
+        return bumped
+          ? { success: true, message: `Focus is full — "${bumped}" moved down to Then` }
+          : { success: true };
       },
 
       unstarTask: (id) =>
@@ -1149,11 +1178,12 @@ loadGoals: (goals) =>
               topic: artifact.topic ?? null,
               summary: artifact.summary ?? null,
               filePath: artifact.filePath ?? null,
-              // Content in the database is PERSONAL ONLY. Matthew's own
-              // artifacts are his to keep and carry; anything work-domain is
-              // company material and stays on this machine as a file, with
-              // only its path in Turso. Never relax this to "all artifacts".
-              ...(artifact.domain === 'personal'
+              // Content in the database is for the domains Matthew OWNS —
+              // 'personal' (his life) and 'practice' (his own method). Anything
+              // work-domain is company material and stays on this machine as a
+              // file, with only its path in Turso. The rule lives in
+              // domainKeepsContentInDb; never relax it to cover 'work'.
+              ...(domainKeepsContentInDb(artifact.domain)
                 ? {
                     htmlContent: artifact.htmlContent ?? null,
                     textContent: artifact.textContent ?? null,
@@ -1176,12 +1206,13 @@ loadGoals: (goals) =>
           if (!artifact) return;
           Object.assign(artifact, updates);
           artifact.version = (artifact.version ?? 1) + 1;
-          // Content in the database is PERSONAL ONLY — same rule as the insert
-          // above. `...updates` would otherwise spread htmlContent/textContent
-          // straight to Turso on any edit, which is how a work artifact's HTML
-          // ended up there once already. For work rows these are forced to
-          // null so an earlier leak is cleaned up rather than left behind.
-          const isPersonal = artifact.domain === 'personal';
+          // Same rule as the insert above. `...updates` would otherwise spread
+          // htmlContent/textContent straight to Turso on any edit, which is how
+          // a work artifact's HTML ended up there once already. For work rows
+          // these are forced to null so an earlier leak is cleaned up rather
+          // than left behind — including when an artifact is RE-TAGGED from a
+          // carried domain to work, which must evict content already stored.
+          const isPersonal = domainKeepsContentInDb(artifact.domain);
           enqueue({
             type: "update",
             table: "savedArtifacts",
@@ -1488,6 +1519,7 @@ loadGoals: (goals) =>
       // Promoted from meta JSON to real columns so the library can group/filter without parsing (v0.1.80)
       try { await client.execute("ALTER TABLE saved_artifacts ADD COLUMN type TEXT"); } catch (_) {}
       try { await client.execute("ALTER TABLE saved_artifacts ADD COLUMN domain TEXT DEFAULT 'work'"); } catch (_) {}
+      try { await client.execute("ALTER TABLE tasks ADD COLUMN band TEXT"); } catch (_) {}
       try { await client.execute("ALTER TABLE saved_artifacts ADD COLUMN summary TEXT"); } catch (_) {}
       // Topic is the library's shelf — what the artifact is about (v0.1.38)
       try { await client.execute("ALTER TABLE saved_artifacts ADD COLUMN topic TEXT"); } catch (_) {}

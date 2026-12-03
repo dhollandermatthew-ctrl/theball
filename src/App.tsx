@@ -178,6 +178,7 @@ function App() {
       date: new Date().toISOString().slice(0, 10),
       status: "todo",
       priority: "p3",
+      band: "then",
       category: "work",
       createdAt: new Date().toISOString(),
     });
@@ -197,6 +198,7 @@ function App() {
       date: extracted.date,
       status: "todo",
       priority: extracted.priority,
+      band: "then",
       category: extracted.category,
       createdAt: new Date().toISOString(),
     });

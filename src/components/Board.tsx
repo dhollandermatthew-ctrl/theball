@@ -412,9 +412,28 @@ export const Board: React.FC<BoardProps> = ({ onAIEntryClick, highlightTaskId, o
       return;
     }
   
-    // Dropped directly on a column
+    // Dropped on a band inside a day: "<dateStr>::then". Commits the card to
+    // the middle band, moving it to that day at the same time if it came from
+    // another one.
+    if (overId.includes('::')) {
+      const [bandDate, bandName] = overId.split('::');
+      if (weekKeys.includes(bandDate) && bandName === 'then') {
+        updateTask(task.id, {
+          band: 'then',
+          ...(task.date !== bandDate ? { date: bandDate } : {}),
+          // Focus is per-day, so carrying a starred card to another day drops
+          // its star rather than silently occupying a slot it was not given.
+          ...(task.starredDate && task.date !== bandDate
+            ? { starredDate: null, starredRank: null }
+            : {}),
+        });
+        return;
+      }
+    }
+
+    // Dropped directly on a column background → the uncapped bottom band.
     if (weekKeys.includes(overId)) {
-      updateTask(task.id, { date: overId });
+      updateTask(task.id, { date: overId, band: null });
       return;
     }
   
@@ -529,6 +548,10 @@ export const Board: React.FC<BoardProps> = ({ onAIEntryClick, highlightTaskId, o
       status: "todo",
       priority: "p3",
       category,
+      // Captured work goes straight into Then. The bottom band is somewhere you
+      // DEMOTE things to, never where new work silently lands — it is collapsed
+      // by default, and a card you cannot see is a card you have lost.
+      band: "then",
       createdAt: new Date().toISOString(),
     });
     setNewTaskId(id);

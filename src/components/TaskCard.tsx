@@ -721,10 +721,13 @@ const handleContentBlur = () => {
   mode={showMissedStatus ? "accordion" : "checkbox"}
 />
   
-          <PriorityAccordion
-            priority={task.priority}
-            onSelect={(p) => onUpdatePriority(task.id, p)}
-          />
+          {/* The P1/P2/P3 badge used to live here. It is gone on purpose: it
+              never affected ordering anywhere in the app, so applying it cost
+              nothing and did nothing, and it inflated to 69% P1 — with P2
+              finishing no more often than P3. Priority is now POSITION: which
+              band of the day a card sits in, where the top band is capped at 3.
+              The field and the picker still exist for older rows and the AI
+              quick-add; they simply do not take up room on the card. */}
   
           {/* TITLE INPUT */}
           {editMode === "title" ? (

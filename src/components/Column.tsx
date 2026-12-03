@@ -1,10 +1,10 @@
 // FILE: src/components/Column.tsx
 
-import React from 'react';
+import React, { useState } from 'react';
 import { format, isToday } from 'date-fns';
 import { useDroppable } from '@dnd-kit/core';
 import { SortableContext, verticalListSortingStrategy } from '@dnd-kit/sortable';
-import { Plus } from 'lucide-react';
+import { Plus, ChevronDown, ChevronRight } from 'lucide-react';
 
 import { TaskCard } from '@/components/TaskCard';
 import { Task, TaskStatus, TaskPriority, TaskCategory } from '@/domain/types';
@@ -55,6 +55,95 @@ interface ColumnProps {
 /* -----------------------------------------------
  * Section Divider
  * --------------------------------------------- */
+// The day has three bands, and the caps are the whole point of them.
+//
+// FOCUS_CAP is enforced in state (starTask bumps a 4th into Then). THEN_CAP is
+// deliberately NOT enforced — it nags and nothing more, because a hard limit in
+// the middle band would just push work into the bottom one and teach you to
+// ignore the band rather than the work.
+//
+// The numbers come from Matthew's own throughput, not from taste: over the last
+// six months he completes a median of 4 tasks per weekday, p75 of 6, p90 of 8.
+// Focus 3 + Then 4 = 7 committed, which sits between his p75 and p90 — a day
+// that is ambitious but has actually happened. Past that it is fantasy, and the
+// counter says so.
+const FOCUS_CAP = 3;
+const THEN_CAP = 4;
+
+const BandHeader = ({
+  label, count, cap, hard, collapsible, collapsed, onToggle,
+}: {
+  label: string;
+  count: number;
+  cap?: number;
+  hard?: boolean;
+  collapsible?: boolean;
+  collapsed?: boolean;
+  onToggle?: () => void;
+}) => {
+  const over = cap !== undefined && count > cap;
+  return (
+    <div
+      className={cn(
+        'flex items-center gap-2 pt-2 pb-1 px-1 select-none',
+        collapsible && 'cursor-pointer'
+      )}
+      onClick={collapsible ? onToggle : undefined}
+    >
+      {collapsible && (
+        collapsed
+          ? <ChevronRight size={11} className="text-slate-300 shrink-0" />
+          : <ChevronDown size={11} className="text-slate-300 shrink-0" />
+      )}
+      <span className="text-[10px] uppercase font-bold tracking-wide text-slate-400">
+        {label}
+      </span>
+      {cap !== undefined ? (
+        <span
+          className={cn(
+            'text-[10px] font-semibold tabular-nums',
+            over ? 'text-amber-600' : 'text-slate-300'
+          )}
+          title={
+            hard
+              ? `Hard limit — starring a ${cap + 1}th moves the lowest one down to Then`
+              : over
+                ? `Over your usual day. You finish a median of 4 tasks on a weekday.`
+                : undefined
+          }
+        >
+          {count}/{cap}
+        </span>
+      ) : (
+        <span className="text-[10px] font-semibold tabular-nums text-slate-300">{count}</span>
+      )}
+      <div className="h-px bg-slate-100 flex-1" />
+    </div>
+  );
+};
+
+// A band you can drop onto. Then is the one that needs it: dropping a card here
+// commits it to the middle band, and dropping it on the column background (or
+// another day) takes it back out. Focus is entered by starring, not by dropping,
+// so the cap keeps its meaning.
+const BandDropZone: React.FC<{ id: string; active: boolean; children: React.ReactNode }> = ({
+  id, active, children,
+}) => {
+  const { setNodeRef, isOver } = useDroppable({ id, data: { type: 'Band' } });
+  return (
+    <div
+      ref={setNodeRef}
+      className={cn(
+        'flex flex-col gap-2 rounded-lg transition-colors',
+        isOver && 'bg-slate-50 ring-2 ring-inset ring-slate-200',
+        !active && !isOver && 'min-h-[2.25rem]'
+      )}
+    >
+      {children}
+    </div>
+  );
+};
+
 const SectionDivider = ({ label }: { label: string }) => (
   <div className="flex items-center gap-2 py-2 px-1 opacity-60">
     <div className="h-px bg-slate-200 flex-1" />
@@ -98,23 +187,22 @@ export const Column: React.FC<ColumnProps> = ({
   const starredComplete = tasks.filter((t) => t.starredDate === dateStr && t.status === 'done').length;
   const totalStarred = starredActive + starredComplete;
 
-  // Sort active tasks: starred for this day first (by rank), then rest
-  const sortedActiveTasks = [...activeTasks].sort((a, b) => {
-    const aStarred = a.starredDate === dateStr;
-    const bStarred = b.starredDate === dateStr;
-    
-    if (aStarred && !bStarred) return -1;
-    if (!aStarred && bStarred) return 1;
-    
-    // Both starred: sort by rank
-    if (aStarred && bStarred) {
-      const aRank = a.starredRank || 999;
-      const bRank = b.starredRank || 999;
-      return aRank - bRank;
-    }
-    
-    return 0; // Keep original order for non-starred
-  });
+  // The day in three bands. Position IS the priority now — which is why the
+  // P1/P2/P3 badge is gone. A label you can apply to everything ranks nothing,
+  // and the data said so plainly: 69% of tasks were P1, and P2 finished no more
+  // often than P3. The star, capped at 3, finished 91.5% against 67.4%. The cap
+  // was doing the work, not the label.
+  const focusTasks = activeTasks
+    .filter((t) => t.starredDate === dateStr)
+    .sort((a, b) => (a.starredRank || 999) - (b.starredRank || 999));
+  const thenTasks = activeTasks.filter((t) => t.starredDate !== dateStr && t.band === 'then');
+  const restTasks = activeTasks.filter((t) => t.starredDate !== dateStr && t.band !== 'then');
+
+  // Collapsed by default so the bottom band is visible without being loud —
+  // but never when it is the only thing in the day, or the column reads empty.
+  const [restCollapsed, setRestCollapsed] = useState(true);
+  const showRest =
+    !restCollapsed || (focusTasks.length === 0 && thenTasks.length === 0);
 
   const completed = doneTasks.length;
   const active = activeTasks.length;
@@ -212,23 +300,58 @@ export const Column: React.FC<ColumnProps> = ({
           items={tasks.map((t) => t.id)}
           strategy={verticalListSortingStrategy}
         >
-{sortedActiveTasks.map((task) => (
-  <TaskCard
-  key={task.id}
-  task={task}
-  density="dense"
-  isNewTask={
-    task.id === newTaskId && task.taskType !== "oneonone"
-  }
-  onUpdateStatus={onUpdateTaskStatus}
-  onUpdatePriority={onUpdateTaskPriority}
-  onUpdateContent={onUpdateTaskContent}
-  onUpdateTitle={onUpdateTaskTitle}
-  onDelete={onDeleteTask}
-  selected={selectedTaskIds?.has(task.id)}
-  onToggleSelect={onToggleSelect}
-/>
-          ))}
+{(() => {
+            const card = (task: Task) => (
+              <TaskCard
+                key={task.id}
+                task={task}
+                density="dense"
+                isNewTask={task.id === newTaskId && task.taskType !== "oneonone"}
+                onUpdateStatus={onUpdateTaskStatus}
+                onUpdatePriority={onUpdateTaskPriority}
+                onUpdateContent={onUpdateTaskContent}
+                onUpdateTitle={onUpdateTaskTitle}
+                onDelete={onDeleteTask}
+                selected={selectedTaskIds?.has(task.id)}
+                onToggleSelect={onToggleSelect}
+              />
+            );
+            return (
+              <>
+                {/* Focus — the star you already use, promoted from a side
+                    feature to the top band of the day. */}
+                {focusTasks.length > 0 && (
+                  <>
+                    {/* Counts COMPLETED focus tasks too, because the cap does.
+                        A slot you finished is a slot you spent: finishing one
+                        does not hand you a fourth. Counting only the open ones
+                        here would show "2/3" on a day that is actually full,
+                        and then bump something when you starred the next. */}
+                    <BandHeader label="Focus" count={totalStarred} cap={FOCUS_CAP} hard />
+                    {focusTasks.map(card)}
+                  </>
+                )}
+
+                <BandDropZone id={`${dateStr}::then`} active={thenTasks.length > 0}>
+                  <BandHeader label="Then" count={thenTasks.length} cap={THEN_CAP} />
+                  {thenTasks.map(card)}
+                </BandDropZone>
+
+                {restTasks.length > 0 && (
+                  <>
+                    <BandHeader
+                      label="If there's time"
+                      count={restTasks.length}
+                      collapsible
+                      collapsed={!showRest}
+                      onToggle={() => setRestCollapsed((c) => !c)}
+                    />
+                    {showRest && restTasks.map(card)}
+                  </>
+                )}
+              </>
+            );
+          })()}
 
           {doneTasks.length > 0 && (
             <>

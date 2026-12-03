@@ -32,7 +32,7 @@ import { Document, Page, pdfjs } from 'react-pdf';
 pdfjs.GlobalWorkerOptions.workerSrc = `https://unpkg.com/pdfjs-dist@${pdfjs.version}/build/pdf.worker.min.mjs`;
 
 import { useAppStore } from '@/domain/state';
-import { ProductKnowledgeItem, KnowledgeCommand, UserCollection, SavedArtifact } from '@/domain/types';
+import { ProductKnowledgeItem, KnowledgeCommand, UserCollection, SavedArtifact, ArtifactDomain, domainKeepsContentInDb } from '@/domain/types';
 import { generateId } from '@/domain/utils';
 import { extractText } from '@/domain/extractText';
 import { formatFileSize, readKnowledgeFile, deleteKnowledgeFile, openKnowledgeFile, downloadFile, base64ToBlob } from '@/domain/fileStorage';
@@ -2810,7 +2810,7 @@ function ArtifactsPanel({
   // work artifacts are company material and the button is never offered.
   const toggleStoredInDb = async (e: React.MouseEvent, artifact: SavedArtifact) => {
     e.stopPropagation();
-    if (artifact.domain !== 'personal') return;
+    if (!domainKeepsContentInDb(artifact.domain)) return;
 
     if (artifact.htmlContent) {
       // Explicit null, not undefined — Drizzle skips undefined columns, so
@@ -2939,7 +2939,7 @@ function ArtifactsPanel({
               <ExternalLink size={12} />
             </button>
           )}
-          {artifact.domain === 'personal' && artifact.filePath && (
+          {domainKeepsContentInDb(artifact.domain) && artifact.filePath && (
             <button
               onClick={(e) => toggleStoredInDb(e, artifact)}
               disabled={storingId === artifact.id}
@@ -3120,8 +3120,10 @@ function ArtifactsPanel({
                       <span className={`text-[9px] font-semibold uppercase tracking-wide ${typeInfo.chip}`}>
                         {typeInfo.label}
                       </span>
-                      {viewingArtifact.domain === 'personal' && (
-                        <span className="text-[9px] font-semibold uppercase tracking-wide text-slate-400">· Personal</span>
+                      {domainKeepsContentInDb(viewingArtifact.domain) && (
+                        <span className="text-[9px] font-semibold uppercase tracking-wide text-slate-400">
+                          · {viewingArtifact.domain === 'practice' ? 'Practice' : 'Personal'}
+                        </span>
                       )}
                     </div>
                   );
@@ -3298,7 +3300,7 @@ function ArtifactModal({
   const [description, setDescription] = useState(initial?.description ?? '');
   const [topic, setTopic] = useState(initial?.topic ?? '');
   const [type, setType] = useState<string>(initial?.type ?? 'other');
-  const [domain, setDomain] = useState<'work' | 'personal'>(initial?.domain ?? defaultDomain);
+  const [domain, setDomain] = useState<ArtifactDomain>(initial?.domain ?? defaultDomain);
   const [tagInput, setTagInput] = useState(initial?.tags.join(', ') ?? '');
 
   const trimmedTopic = topic.trim();
@@ -3424,17 +3426,19 @@ function ArtifactModal({
             <div>
               <label className={label}>Domain</label>
               <div className="flex rounded-lg border border-slate-200 p-0.5 gap-0.5">
-                {(['work', 'personal'] as const).map((d) => (
+                {(['work', 'practice', 'personal'] as const).map((d) => (
                   <button
                     key={d}
                     type="button"
                     onClick={() => setDomain(d)}
                     className={cn(
-                      'flex-1 px-3 py-1.5 text-sm rounded-md capitalize transition-colors',
+                      'flex-1 px-2 py-1.5 text-sm rounded-md capitalize transition-colors',
                       domain === d
                         ? d === 'personal'
                           ? 'bg-emerald-50 text-emerald-700 font-medium'
-                          : 'bg-slate-100 text-slate-800 font-medium'
+                          : d === 'practice'
+                            ? 'bg-indigo-50 text-indigo-700 font-medium'
+                            : 'bg-slate-100 text-slate-800 font-medium'
                         : 'text-slate-500 hover:text-slate-700'
                     )}
                   >
@@ -3450,7 +3454,9 @@ function ArtifactModal({
           <p className="text-[11px] text-slate-500 -mt-1.5 leading-relaxed">
             {domain === 'personal'
               ? 'Personal — yours, so a copy can be kept in the database and travel with you.'
-              : 'Work — company material. The file stays on this machine; only its path is stored.'}
+              : domain === 'practice'
+                ? 'Practice — your own method: a process or playbook you are defining. Business-related but yours, so a copy can be kept in the database. Not for client or product material.'
+                : 'Work — company material. The file stays on this machine; only its path is stored.'}
           </p>
 
           <div>
