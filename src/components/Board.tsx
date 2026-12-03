@@ -305,6 +305,7 @@ export const Board: React.FC<BoardProps> = ({ onAIEntryClick, highlightTaskId, o
   const reorderStarredTasks = useAppStore((s: AppState) => s.reorderStarredTasks);
   const starTask = useAppStore((s: AppState) => s.starTask);
   const reorderBandTasks = useAppStore((s: AppState) => s.reorderBandTasks);
+  const unstarTask = useAppStore((s: AppState) => s.unstarTask);
 
   const [currentDate, setCurrentDate] = useState(new Date());
   const [viewMode, setViewMode] = useState<ViewMode>("week");
@@ -469,23 +470,28 @@ export const Board: React.FC<BoardProps> = ({ onAIEntryClick, highlightTaskId, o
       // Demote into the collapsed bottom band — the only way a card gets
       // there, and always a deliberate drag.
       if (weekKeys.includes(bandDate) && bandName === 'later') {
+        // unstarTask, never a raw field clear: it also closes the gap in the
+        // remaining ranks. Clearing starredRank inline leaves Focus holding
+        // ranks 1 and 3, and every later comparison on rank is then off.
+        if (task.starredDate) unstarTask(task.id);
         updateTask(task.id, {
           band: 'later',
           ...(task.date !== bandDate ? { date: bandDate } : {}),
-          ...(task.starredDate ? { starredDate: null, starredRank: null } : {}),
         });
         return;
       }
 
       if (weekKeys.includes(bandDate) && bandName === 'then') {
+        // THE BAND YOU DROP INTO WINS. This used to clear the star only when
+        // the day also changed, so dragging a card out of Focus into the same
+        // day's Then left starredDate set — and since the column decides Focus
+        // membership by starredDate, the card was put straight back. It looked
+        // like the drag did nothing, and it made Focus a one-way door you could
+        // only leave via the star button.
+        if (task.starredDate) unstarTask(task.id);
         updateTask(task.id, {
           band: 'then',
           ...(task.date !== bandDate ? { date: bandDate } : {}),
-          // Focus is per-day, so carrying a starred card to another day drops
-          // its star rather than silently occupying a slot it was not given.
-          ...(task.starredDate && task.date !== bandDate
-            ? { starredDate: null, starredRank: null }
-            : {}),
         });
         return;
       }
@@ -573,6 +579,13 @@ export const Board: React.FC<BoardProps> = ({ onAIEntryClick, highlightTaskId, o
           reorderBandTasks(reordered.map((t) => t.id));
         }
       } else {
+        // The target's Focus slot is not transferable: that cap is per-day and
+        // is earned by starring, never by landing next to a starred card. This
+        // fires whatever the day, because the branch above already handled
+        // every drop onto a card that IS in Focus — so arriving here means the
+        // card you aimed at is not starred, and neither should you be.
+        if (task.starredDate) unstarTask(task.id);
+
         // Dropped onto another card: land in THAT card's day AND that card's
         // band. Carrying the band over matters for safety as much as for
         // sense — without it a card from "If there's time" kept band='later'
@@ -582,11 +595,6 @@ export const Board: React.FC<BoardProps> = ({ onAIEntryClick, highlightTaskId, o
         updateTask(task.id, {
           date: overTask.date,
           band: overTask.band === 'later' ? 'later' : 'then',
-          // The target's Focus slot is not transferable: that cap is per-day
-          // and is earned by starring, never by landing next to a starred card.
-          ...(task.starredDate && task.date !== overTask.date
-            ? { starredDate: null, starredRank: null }
-            : {}),
         });
       }
     }
