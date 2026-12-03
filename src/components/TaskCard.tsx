@@ -653,13 +653,25 @@ const handleContentBlur = () => {
     isFlashing && "animate-task-flash",
     styles.cardGap,
     selected && "ring-2 ring-blue-500 ring-offset-1",
+    // Colour follows the BAND, not priority.
+    //
+    // It used to follow priority, and since 69% of tasks were P1 the whole
+    // board rendered red — which made red meaningless exactly where it should
+    // mean something (missed and won't-do), and made every day read as an
+    // alarm. Only one thing on a card can be emphasised, so Focus gets the
+    // only real colour, Then is plain, and the bottom band recedes.
+    //
+    // Amber for Focus because the rank badge beside it is already yellow-500:
+    // the star and its band say the same thing in the same colour.
     task.status === "done"
       ? "bg-slate-50/60 border-slate-200"
-      : task.priority === "p1"
-      ? "bg-red-50 border-red-200 ring-1 ring-red-100"
-      : task.priority === "p2"
-      ? "bg-amber-50 border-amber-200 ring-1 ring-amber-100"
-      : "bg-white border-slate-200"
+      : normalizedStatus === "missed"
+      ? "bg-red-50 border-red-200"
+      : isStarred
+      ? "bg-amber-50 border-amber-300 ring-1 ring-amber-100"
+      : task.band === "then"
+      ? "bg-white border-slate-200"
+      : "bg-slate-50/70 border-slate-200"
   )}
 >
         {/* Selection checkmark — click to toggle; everything else on the card is unaffected */}

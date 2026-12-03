@@ -320,17 +320,19 @@ export const Column: React.FC<ColumnProps> = ({
               <>
                 {/* Focus — the star you already use, promoted from a side
                     feature to the top band of the day. */}
-                {focusTasks.length > 0 && (
-                  <>
-                    {/* Counts COMPLETED focus tasks too, because the cap does.
-                        A slot you finished is a slot you spent: finishing one
-                        does not hand you a fourth. Counting only the open ones
-                        here would show "2/3" on a day that is actually full,
-                        and then bump something when you starred the next. */}
-                    <BandHeader label="Focus" count={totalStarred} cap={FOCUS_CAP} hard />
-                    {focusTasks.map(card)}
-                  </>
-                )}
+                {/* Always rendered, even when empty: an empty Focus still has
+                    to be a place you can drag onto, and "0/3" is an invitation
+                    rather than noise.
+
+                    Counts COMPLETED focus tasks too, because the cap does. A
+                    slot you finished is a slot you spent: finishing one does
+                    not hand you a fourth. Counting only the open ones would
+                    show "2/3" on a day that is actually full, and then bump
+                    something when you starred the next. */}
+                <BandDropZone id={`${dateStr}::focus`} active={focusTasks.length > 0}>
+                  <BandHeader label="Focus" count={totalStarred} cap={FOCUS_CAP} hard />
+                  {focusTasks.map(card)}
+                </BandDropZone>
 
                 <BandDropZone id={`${dateStr}::then`} active={thenTasks.length > 0}>
                   <BandHeader label="Then" count={thenTasks.length} cap={THEN_CAP} />

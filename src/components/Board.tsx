@@ -274,6 +274,7 @@ export const Board: React.FC<BoardProps> = ({ onAIEntryClick, highlightTaskId, o
   const updateTask = useAppStore((s: AppState) => s.updateTask);
   const deleteTask = useAppStore((s: AppState) => s.deleteTask);
   const reorderStarredTasks = useAppStore((s: AppState) => s.reorderStarredTasks);
+  const starTask = useAppStore((s: AppState) => s.starTask);
 
   const [currentDate, setCurrentDate] = useState(new Date());
   const [viewMode, setViewMode] = useState<ViewMode>("week");
@@ -417,6 +418,17 @@ export const Board: React.FC<BoardProps> = ({ onAIEntryClick, highlightTaskId, o
     // another one.
     if (overId.includes('::')) {
       const [bandDate, bandName] = overId.split('::');
+
+      // Dropping onto Focus stars the card, so the drop goes through exactly
+      // the same cap as the star button: a 4th drop bumps the lowest-ranked
+      // one down to Then rather than quietly overfilling the band.
+      if (weekKeys.includes(bandDate) && bandName === 'focus') {
+        if (task.date !== bandDate) updateTask(task.id, { date: bandDate });
+        const res = starTask(task.id, bandDate);
+        if (!res.success && res.message) alert(res.message);
+        return;
+      }
+
       if (weekKeys.includes(bandDate) && bandName === 'then') {
         updateTask(task.id, {
           band: 'then',
