@@ -2621,6 +2621,17 @@ const TYPE_ORDER = Object.keys(ARTIFACT_TYPE_MAP);
 // Artifacts with no topic yet still have to land somewhere visible.
 const UNFILED = 'Unfiled';
 
+// KEEP IN SYNC with slug() in .claude/scripts/push-artifact.mjs — both write
+// into the same folder, and that folder is meant to be browsable in Finder.
+const slugForFile = (t: string) =>
+  t.replace(/[—–]/g, '-')
+   .replace(/[^a-zA-Z0-9\s-]/g, '')
+   .trim()
+   .replace(/\s+/g, '-')
+   .replace(/-+/g, '-')
+   .toLowerCase()
+   .slice(0, 70);
+
 const Chip = ({ label, count, on, onClick }: {
   label: string; count?: number; on: boolean; onClick: () => void;
 }) => (
@@ -2640,10 +2651,13 @@ const Chip = ({ label, count, on, onClick }: {
 // A sortable column header. The arrow is always present so the header reads as
 // clickable before you click it, and dims when it is not the active sort.
 const SortHeader = <K extends string>({
-  label, k, width, sortKey, sortDir, onSort, align,
+  label, k, width, sortKey, sortDir, onSort, align, onResize, onResetWidths,
 }: {
   label: string; k: K; width: string;
   sortKey: K; sortDir: 1 | -1; onSort: (k: K) => void; align?: 'right';
+  // Omitted on the last column: there is nothing to its right to trade width with.
+  onResize?: (e: React.MouseEvent) => void;
+  onResetWidths?: () => void;
 }) => {
   const active = sortKey === k;
   return (
@@ -2651,7 +2665,7 @@ const SortHeader = <K extends string>({
       style={{ width }}
       onClick={() => onSort(k)}
       className={cn(
-        'px-2.5 py-3 border-b border-slate-200 select-none cursor-pointer whitespace-nowrap',
+        'relative px-2.5 py-3 border-b border-slate-200 select-none cursor-pointer whitespace-nowrap',
         'text-[10px] font-bold uppercase tracking-widest transition-colors',
         align === 'right' ? 'text-right' : 'text-left',
         active ? 'text-indigo-600' : 'text-slate-400 hover:text-slate-600'
@@ -2661,6 +2675,18 @@ const SortHeader = <K extends string>({
       <span className={cn('ml-1', active ? 'opacity-100' : 'opacity-40')}>
         {active ? (sortDir === 1 ? '↑' : '↓') : '↕'}
       </span>
+      {onResize && (
+        <span
+          onMouseDown={onResize}
+          onDoubleClick={(e) => { e.stopPropagation(); onResetWidths?.(); }}
+          // The click must not reach the th, or every resize would also re-sort.
+          onClick={(e) => e.stopPropagation()}
+          title="Drag to resize · double-click to reset"
+          className="absolute top-0 right-0 h-full w-[7px] translate-x-1/2 cursor-col-resize z-10 group"
+        >
+          <span className="block mx-auto h-full w-px bg-slate-200 group-hover:bg-indigo-400 transition-colors" />
+        </span>
+      )}
     </th>
   );
 };
@@ -2733,7 +2759,7 @@ const ArtifactTableRow = ({
 // domainKeepsContentInDb, so a work artifact whose content is sitting in Turso
 // says so in plain words instead of hiding until someone runs a query.
 const ArtifactReader = ({
-  artifact, onClose, onOpen, onCopyId, copied, onEdit,
+  artifact, onClose, onOpen, onCopyId, copied, onEdit, onMoveToDisk, moving,
 }: {
   artifact: SavedArtifact;
   onClose: () => void;
@@ -2741,11 +2767,15 @@ const ArtifactReader = ({
   onCopyId: (e: React.MouseEvent) => void;
   copied: boolean;
   onEdit: () => void;
+  onMoveToDisk: () => void;
+  moving: boolean;
 }) => {
   const typeInfo = resolveType(artifact);
   const opened = artifact.lastViewedAt;
   const age = opened ? Math.round((Date.now() - new Date(opened).getTime()) / 86400000) : null;
   const keepsContent = domainKeepsContentInDb(artifact.domain);
+  // A work artifact whose HTML is sitting in Turso. The rule says its content
+  // belongs on this machine and only its path belongs in the database.
   const leaked = !keepsContent && !!artifact.htmlContent;
 
   const Fact = ({ label, children }: { label: string; children: React.ReactNode }) => (
@@ -2827,6 +2857,27 @@ const ArtifactReader = ({
           Edit
         </button>
       </div>
+
+      {/* Only shown for an artifact that is actually in breach, so it cannot
+          become a general "move things out of the database" button — the one
+          direction that is always safe is the only one offered. */}
+      {leaked && (
+        <div className="mt-5 rounded-xl border border-red-200 bg-red-50 p-3.5">
+          <p className="text-[12px] text-red-800 leading-relaxed mb-2.5">
+            This is a <b>work</b> artifact, so its content belongs on this machine —
+            but the HTML is in Turso, which anyone who opens the app bundle can read.
+            {!artifact.filePath && ' There is no copy on disk yet, so the file is written first.'}
+          </p>
+          <button
+            onClick={onMoveToDisk}
+            disabled={moving}
+            className="px-3 py-2 rounded-lg text-xs font-semibold bg-red-600 hover:bg-red-700
+                       disabled:opacity-60 text-white transition-colors"
+          >
+            {moving ? 'Moving…' : 'Move to disk, remove from database'}
+          </button>
+        </div>
+      )}
     </div>
   );
 };
@@ -2914,6 +2965,66 @@ function ArtifactsPanel({
   const [noSummaryOnly, setNoSummaryOnly] = useState(false);
   // The row whose reader panel is open. Null means the table has the full width.
   const [selectedId, setSelectedId] = useState<string | null>(null);
+
+  // Column widths, as percentages that always total 100. They live in
+  // localStorage rather than Turso on purpose: how wide you like a column is a
+  // property of this screen, not of the data, and it should not travel to
+  // another machine with a different window.
+  const COL_KEY = 'artifactColumnWidths';
+  const DEFAULT_COLS = [24, 41, 13, 14];
+  const MIN_COL = 8;
+  const [colWidths, setColWidths] = useState<number[]>(() => {
+    try {
+      const raw = localStorage.getItem(COL_KEY);
+      const parsed = raw ? JSON.parse(raw) : null;
+      // Guard the shape as well as the presence: a stale key from an earlier
+      // column set would otherwise render a table with the wrong number of
+      // columns and no way back to the default.
+      if (Array.isArray(parsed) && parsed.length === DEFAULT_COLS.length
+          && parsed.every((n) => typeof n === 'number' && n >= MIN_COL)) {
+        return parsed;
+      }
+    } catch { /* unreadable or blocked storage — the defaults are fine */ }
+    return DEFAULT_COLS;
+  });
+  const persistCols = (next: number[]) => {
+    setColWidths(next);
+    try { localStorage.setItem(COL_KEY, JSON.stringify(next)); } catch { /* not worth failing over */ }
+  };
+
+  // Dragging a divider trades width between the two columns it sits between,
+  // so the table always still totals 100% and nothing reflows off-screen.
+  const startColDrag = (i: number, e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const table = (e.currentTarget as HTMLElement).closest('table');
+    const totalPx = table?.getBoundingClientRect().width ?? 1;
+    const startX = e.clientX;
+    const start = [...colWidths];
+    const pair = start[i] + start[i + 1];
+
+    const onMove = (ev: MouseEvent) => {
+      const deltaPct = ((ev.clientX - startX) / totalPx) * 100;
+      const left = Math.min(pair - MIN_COL, Math.max(MIN_COL, start[i] + deltaPct));
+      const next = [...start];
+      next[i] = left;
+      next[i + 1] = pair - left;
+      setColWidths(next);
+    };
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+      setColWidths((w) => { try { localStorage.setItem(COL_KEY, JSON.stringify(w)); } catch { /* ignore */ } return w; });
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+    };
+    // Held on the body, or the cursor flickers back to a text caret the moment
+    // the pointer leaves the 5px handle mid-drag.
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
 
   const toggleSort = (k: SortKey) => {
     if (sortKey === k) setSortDir((d) => (d === 1 ? -1 : 1));
@@ -3106,6 +3217,52 @@ function ArtifactsPanel({
       // File unreadable — leave the artifact exactly as it was.
     } finally {
       setStoringId(null);
+    }
+  };
+
+  // Repatriate a work artifact: get the HTML onto this machine, THEN drop it
+  // from Turso. Order matters — three of these exist only in the database, so
+  // stripping first would destroy them outright.
+  const [movingId, setMovingId] = useState<string | null>(null);
+  const moveToDisk = async (artifact: SavedArtifact) => {
+    if (!artifact.htmlContent) return;
+    setMovingId(artifact.id);
+    try {
+      let path = artifact.filePath;
+      let name = artifact.fileName;
+
+      // If a file is already there and readable, trust it rather than
+      // overwriting — the copy on disk may well be newer than the one that
+      // leaked into the database.
+      let onDisk = false;
+      if (path) {
+        try {
+          const bytes: number[] = await invoke('read_knowledge_file', { path });
+          onDisk = bytes.length > 0;
+        } catch { onDisk = false; }
+      }
+
+      if (!onDisk) {
+        name = `${slugForFile(artifact.title)}.html`;
+        path = await invoke<string>('save_artifact_file', {
+          filename: name,
+          content: artifact.htmlContent,
+        });
+      }
+
+      // Only now is it safe to let go of the database copy.
+      onUpdate(artifact.id, {
+        filePath: path,
+        fileName: name,
+        htmlContent: null,
+        textContent: null,
+      });
+    } catch (err) {
+      // Write failed — say so and change NOTHING. Silently leaving the
+      // artifact as it was is the right outcome; silently stripping is not.
+      alert(`Could not write the file, so nothing was changed.\n\n${String(err)}`);
+    } finally {
+      setMovingId(null);
     }
   };
 
@@ -3404,10 +3561,10 @@ function ArtifactsPanel({
             <table className="w-full min-w-[880px] table-fixed border-collapse text-sm">
               <thead>
                 <tr>
-                  <SortHeader label="Artifact"     k="title"   width="24%" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} />
-                  <SortHeader label="What it says" k="summary" width="41%" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} />
-                  <SortHeader label="Shelf"        k="topic"   width="13%" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} />
-                  <SortHeader label="Opened"       k="opened"  width="14%" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} align="right" />
+                  <SortHeader label="Artifact"     k="title"   width={`${colWidths[0]}%`} sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} onResize={(e) => startColDrag(0, e)} onResetWidths={() => persistCols(DEFAULT_COLS)} />
+                  <SortHeader label="What it says" k="summary" width={`${colWidths[1]}%`} sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} onResize={(e) => startColDrag(1, e)} onResetWidths={() => persistCols(DEFAULT_COLS)} />
+                  <SortHeader label="Shelf"        k="topic"   width={`${colWidths[2]}%`} sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} onResize={(e) => startColDrag(2, e)} onResetWidths={() => persistCols(DEFAULT_COLS)} />
+                  <SortHeader label="Opened"       k="opened"  width={`${colWidths[3]}%`} sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} align="right" />
                 </tr>
               </thead>
               <tbody>
@@ -3456,6 +3613,8 @@ function ArtifactsPanel({
                 onCopyId={(e) => handleCopyId(e, selected.id)}
                 copied={copiedId === selected.id}
                 onEdit={() => onEdit(selected)}
+                onMoveToDisk={() => moveToDisk(selected)}
+                moving={movingId === selected.id}
               />
             </aside>
           )}
