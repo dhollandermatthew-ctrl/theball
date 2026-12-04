@@ -2717,10 +2717,16 @@ const ArtifactTableRow = ({
         <div className="flex items-center gap-2 min-w-0">
           <span className={cn('w-1.5 h-1.5 rounded-full shrink-0', typeInfo.dot)} />
           <span className="font-semibold text-[13.5px] text-slate-900 truncate">{artifact.title}</span>
-          <span className="text-[9.5px] font-bold uppercase tracking-wider text-slate-400 shrink-0">
-            {artifact.type || 'other'}
-          </span>
         </div>
+      </td>
+      {/* The type used to ride along inside the title cell, where it could not
+          be sorted on and stole width from the title. It is its own column now;
+          the dot stays beside the title so a scanning eye still gets the type
+          without crossing the table. */}
+      <td className="px-2.5">
+        <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 truncate block">
+          {artifact.type || 'other'}
+        </span>
       </td>
       {/* A blank here is not cosmetic — it is the loudest signal in the table
           that something was saved through a path that skipped its summary. */}
@@ -2957,7 +2963,7 @@ function ArtifactsPanel({
 
   // The table's own controls. Sorting defaults to most-recently-opened because
   // that is the question you ask most; everything else is a click away.
-  type SortKey = 'title' | 'summary' | 'topic' | 'opened';
+  type SortKey = 'title' | 'type' | 'summary' | 'topic' | 'opened';
   const [sortKey, setSortKey] = useState<SortKey>('opened');
   const [sortDir, setSortDir] = useState<1 | -1>(-1);
   const [topicFilter, setTopicFilter] = useState<string | null>(null);
@@ -2971,7 +2977,13 @@ function ArtifactsPanel({
   // property of this screen, not of the data, and it should not travel to
   // another machine with a different window.
   const COL_KEY = 'artifactColumnWidths';
-  const DEFAULT_COLS = [24, 41, 13, 14];
+  // These sum to 100 deliberately. Under table-fixed a short sum is spread back
+  // over the columns proportionally, so a 92 total silently re-inflated whichever
+  // column was already widest — the widths you set were never quite the widths
+  // you got. Measured against the real library: the longest KIND renders at
+  // 120px and the longest title at 356px, so Kind is sized to fit and the title
+  // is the one that truncates, which is what the drag handles are for.
+  const DEFAULT_COLS = [21, 12, 41, 13, 13];
   const MIN_COL = 8;
   const [colWidths, setColWidths] = useState<number[]>(() => {
     try {
@@ -3304,6 +3316,7 @@ function ArtifactsPanel({
     new Date(a.lastViewedAt || a.createdAt).getTime();
   const sortValue = (a: SavedArtifact): string | number =>
     sortKey === 'title' ? a.title.toLowerCase()
+    : sortKey === 'type' ? (a.type || 'other').toLowerCase()
     : sortKey === 'summary' ? (a.summary || '').toLowerCase()
     : sortKey === 'topic' ? (a.topic || '').trim().toLowerCase()
     : openedAt(a);
@@ -3562,9 +3575,10 @@ function ArtifactsPanel({
               <thead>
                 <tr>
                   <SortHeader label="Artifact"     k="title"   width={`${colWidths[0]}%`} sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} onResize={(e) => startColDrag(0, e)} onResetWidths={() => persistCols(DEFAULT_COLS)} />
-                  <SortHeader label="What it says" k="summary" width={`${colWidths[1]}%`} sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} onResize={(e) => startColDrag(1, e)} onResetWidths={() => persistCols(DEFAULT_COLS)} />
-                  <SortHeader label="Shelf"        k="topic"   width={`${colWidths[2]}%`} sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} onResize={(e) => startColDrag(2, e)} onResetWidths={() => persistCols(DEFAULT_COLS)} />
-                  <SortHeader label="Opened"       k="opened"  width={`${colWidths[3]}%`} sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} align="right" />
+                  <SortHeader label="Kind"         k="type"    width={`${colWidths[1]}%`} sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} onResize={(e) => startColDrag(1, e)} onResetWidths={() => persistCols(DEFAULT_COLS)} />
+                  <SortHeader label="What it says" k="summary" width={`${colWidths[2]}%`} sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} onResize={(e) => startColDrag(2, e)} onResetWidths={() => persistCols(DEFAULT_COLS)} />
+                  <SortHeader label="Shelf"        k="topic"   width={`${colWidths[3]}%`} sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} onResize={(e) => startColDrag(3, e)} onResetWidths={() => persistCols(DEFAULT_COLS)} />
+                  <SortHeader label="Opened"       k="opened"  width={`${colWidths[4]}%`} sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} align="right" />
                 </tr>
               </thead>
               <tbody>
@@ -3581,7 +3595,7 @@ function ArtifactsPanel({
                       <React.Fragment key={artifact.id}>
                         {sep && (
                           <tr>
-                            <td colSpan={4} className="pt-4 pb-1.5 px-2.5 text-[10px] font-bold uppercase tracking-widest text-slate-400">
+                            <td colSpan={5} className="pt-4 pb-1.5 px-2.5 text-[10px] font-bold uppercase tracking-widest text-slate-400">
                               {shelf}
                             </td>
                           </tr>
