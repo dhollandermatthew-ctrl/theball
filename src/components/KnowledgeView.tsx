@@ -2691,6 +2691,18 @@ const SortHeader = <K extends string>({
   );
 };
 
+// When the artifact entered the library. Absolute rather than relative: this
+// is a provenance anchor — you want to know WHEN it landed, not how long ago,
+// and unlike "opened" it never changes. The year appears only when it is not
+// the current one, so the usual case stays short.
+const formatAdded = (iso: string): string => {
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return '—';
+  const sameYear = d.getFullYear() === new Date().getFullYear();
+  return d.toLocaleDateString(undefined,
+    sameYear ? { month: 'short', day: 'numeric' } : { month: 'short', day: 'numeric', year: '2-digit' });
+};
+
 // Every summary in the library is capped at 120 characters by the MCP and the
 // save modal, and the widest one measures 680px — so at any sane window the
 // column holds it on ONE line. That is what keeps every row the same height,
@@ -2705,6 +2717,7 @@ const ArtifactTableRow = ({
   const shelf = (artifact.topic || '').trim() || UNFILED;
   const opened = artifact.lastViewedAt;
   const age = opened ? Math.round((Date.now() - new Date(opened).getTime()) / 86400000) : null;
+  const added = formatAdded(artifact.createdAt);
   return (
     <tr
       onClick={onSelect}
@@ -2737,6 +2750,11 @@ const ArtifactTableRow = ({
       <td className="px-2.5">
         <span className="text-[11px] font-semibold text-slate-600 bg-slate-100 px-2 py-1 rounded-md whitespace-nowrap">
           {shelf}
+        </span>
+      </td>
+      <td className="px-2.5 text-right whitespace-nowrap">
+        <span className="text-[11px] text-slate-400" title={new Date(artifact.createdAt).toLocaleString()}>
+          {added}
         </span>
       </td>
       <td className="px-2.5 text-right whitespace-nowrap">
@@ -2825,6 +2843,7 @@ const ArtifactReader = ({
       </p>
 
       <dl className="flex gap-7 flex-wrap py-3.5 border-y border-slate-200 mb-5">
+        <Fact label="Added">{formatAdded(artifact.createdAt)}</Fact>
         <Fact label="Last opened">
           {age === null ? <span className="text-amber-600">Never</span>
             : age <= 0 ? 'Today' : `${age}d ago`}
@@ -3032,7 +3051,7 @@ function ArtifactsPanel({
 
   // The table's own controls. Sorting defaults to most-recently-opened because
   // that is the question you ask most; everything else is a click away.
-  type SortKey = 'title' | 'type' | 'summary' | 'topic' | 'opened';
+  type SortKey = 'title' | 'type' | 'summary' | 'topic' | 'added' | 'opened';
   const [sortKey, setSortKey] = useState<SortKey>('opened');
   const [sortDir, setSortDir] = useState<1 | -1>(-1);
   const [topicFilter, setTopicFilter] = useState<string | null>(null);
@@ -3052,7 +3071,7 @@ function ArtifactsPanel({
   // you got. Measured against the real library: the longest KIND renders at
   // 120px and the longest title at 356px, so Kind is sized to fit and the title
   // is the one that truncates, which is what the drag handles are for.
-  const DEFAULT_COLS = [21, 12, 41, 13, 13];
+  const DEFAULT_COLS = [20, 11, 33, 12, 12, 12];
   const MIN_COL = 8;
   const [colWidths, setColWidths] = useState<number[]>(() => {
     try {
@@ -3407,6 +3426,7 @@ function ArtifactsPanel({
     : sortKey === 'type' ? (a.type || 'other').toLowerCase()
     : sortKey === 'summary' ? (a.summary || '').toLowerCase()
     : sortKey === 'topic' ? (a.topic || '').trim().toLowerCase()
+    : sortKey === 'added' ? new Date(a.createdAt).getTime()
     : openedAt(a);
   const sorted = [...chipped].sort((a, b) => {
     const x = sortValue(a), y = sortValue(b);
@@ -3543,7 +3563,8 @@ function ArtifactsPanel({
                   <SortHeader label="Kind"         k="type"    width={`${colWidths[1]}%`} sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} onResize={(e) => startColDrag(1, e)} onResetWidths={() => persistCols(DEFAULT_COLS)} />
                   <SortHeader label="What it says" k="summary" width={`${colWidths[2]}%`} sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} onResize={(e) => startColDrag(2, e)} onResetWidths={() => persistCols(DEFAULT_COLS)} />
                   <SortHeader label="Shelf"        k="topic"   width={`${colWidths[3]}%`} sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} onResize={(e) => startColDrag(3, e)} onResetWidths={() => persistCols(DEFAULT_COLS)} />
-                  <SortHeader label="Opened"       k="opened"  width={`${colWidths[4]}%`} sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} align="right" />
+                  <SortHeader label="Added"        k="added"   width={`${colWidths[4]}%`} sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} onResize={(e) => startColDrag(4, e)} onResetWidths={() => persistCols(DEFAULT_COLS)} align="right" />
+                  <SortHeader label="Opened"       k="opened"  width={`${colWidths[5]}%`} sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} align="right" />
                 </tr>
               </thead>
               <tbody>
@@ -3560,7 +3581,7 @@ function ArtifactsPanel({
                       <React.Fragment key={artifact.id}>
                         {sep && (
                           <tr>
-                            <td colSpan={5} className="pt-4 pb-1.5 px-2.5 text-[10px] font-bold uppercase tracking-widest text-slate-400">
+                            <td colSpan={6} className="pt-4 pb-1.5 px-2.5 text-[10px] font-bold uppercase tracking-widest text-slate-400">
                               {shelf}
                             </td>
                           </tr>
