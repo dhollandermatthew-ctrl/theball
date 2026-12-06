@@ -8,7 +8,7 @@ import { createClient } from '@libsql/client';
 import { config } from 'dotenv';
 import { resolve, dirname, join } from 'path';
 import { fileURLToPath } from 'url';
-import { writeFileSync, mkdirSync } from 'fs';
+import { writeFileSync, mkdirSync, existsSync } from 'fs';
 
 // Load .env from the project root (one level up from mcp-server/)
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -948,6 +948,8 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
             let filePath = existingFilePath;
             if (htmlContent) {
               filePath = saveArtifactToDisk(existingId, fileName || (existingFilePath ? existingFilePath.split('/').pop() : undefined), htmlContent);
+            } else if (!filePath) {
+              filePath = linkExistingArtifactFile(fileName);
             }
 
             await db.execute({
@@ -965,14 +967,20 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         let filePath: string | null = null;
         if (htmlContent) {
           filePath = saveArtifactToDisk(id, fileName, htmlContent);
+        } else {
+          filePath = linkExistingArtifactFile(fileName);
         }
+        const orphaned = !!fileName && !filePath;
 
         await db.execute({
           sql: `INSERT INTO saved_artifacts (id, url, title, description, summary, tags, type, domain, topic, file_name, file_path, meta, createdAt, updatedAt) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
           args: [id, url ?? null, title, description, cleanSummary ?? null, JSON.stringify(tags), type ?? null, domain, topic ?? null, fileName ?? null, filePath, meta ? JSON.stringify(meta) : null, now, now],
         });
 
-        return text(JSON.stringify({ id, action: 'created', title, filePath, notes }));
+        return text(JSON.stringify({
+          id, action: 'created', title, filePath, notes,
+          ...(orphaned ? { warning: `No htmlContent was given and no file named ${fileName} exists on disk, so this artifact has no content anywhere. Call update_artifact with htmlContent.` } : {}),
+        }));
       }
 
       // ── update_artifact ─────────────────────────
@@ -1139,6 +1147,17 @@ function validateSummary(summary: unknown): string | undefined {
 // KEEP IN SYNC with artifacts_dir() in src-tauri/src/main.rs — two processes
 // write here (this MCP server and the Tauri app) and they must agree.
 const ARTIFACTS_DIR_SEGMENTS = ['Documents', 'Claude', 'Projects', 'Me & My Work', '13. Artifacts'];
+
+// A row with a file_name but no file_path points at nothing: the app shows it
+// as "Lives: Nowhere", with no content to read, open or download. That happened
+// because a create/update call could pass a fileName without htmlContent and the
+// path was simply left null. If the named file is already sitting in the
+// artifacts directory, link it instead of recording a name that leads nowhere.
+function linkExistingArtifactFile(fileName: string | undefined): string | null {
+  if (!fileName) return null;
+  const candidate = join(process.env.HOME || '', ...ARTIFACTS_DIR_SEGMENTS, fileName);
+  return existsSync(candidate) ? candidate : null;
+}
 
 function saveArtifactToDisk(id: string, fileName: string | undefined, htmlContent: string): string {
   const home = process.env.HOME || '';

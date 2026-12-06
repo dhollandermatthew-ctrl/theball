@@ -2779,9 +2779,11 @@ const ArtifactTableRow = ({
 // be a hover preview that reserved the space permanently and filled it only
 // while the pointer sat still.
 //
-// The facts strip is doing quiet governance work. "Lives" reads straight off
-// domainKeepsContentInDb, so a work artifact whose content is sitting in Turso
-// says so in plain words instead of hiding until someone runs a query.
+// "Lives" reads the artifact's actual state, not its domain: whichever of
+// htmlContent / filePath is set. Work content in the database is a choice made
+// at the switch, not a breach, so it is reported flatly and never scolded.
+// Only "Nowhere" is amber — that one is a real fault, a row whose content is
+// in neither place.
 const ArtifactReader = ({
   artifact, onClose, onOpen, onCopyId, copied, onEdit, onDelete,
   onSetStorage, storing, onDownload, downloading,
@@ -2802,9 +2804,6 @@ const ArtifactReader = ({
   const opened = artifact.lastViewedAt;
   const age = opened ? Math.round((Date.now() - new Date(opened).getTime()) / 86400000) : null;
   const keepsContent = domainKeepsContentInDb(artifact.domain);
-  // A work artifact whose HTML is sitting in Turso. The rule says its content
-  // belongs on this machine and only its path belongs in the database.
-  const leaked = !keepsContent && !!artifact.htmlContent;
   // A link-only artifact has nothing to download and nothing to move.
   const hasContent = !!artifact.htmlContent || !!artifact.filePath;
 
@@ -2861,9 +2860,9 @@ const ArtifactReader = ({
             : <span className="text-amber-600">Never</span>}
         </Fact>
         <Fact label="Lives">
-          {leaked ? <span className="text-red-600">In the database (work)</span>
-            : keepsContent ? 'In the database'
-            : artifact.filePath ? 'On disk' : <span className="text-amber-600">Nowhere</span>}
+          {artifact.htmlContent ? 'In the database'
+            : artifact.filePath ? 'On disk'
+            : <span className="text-amber-600">Nowhere</span>}
         </Fact>
       </dl>
 
@@ -2948,31 +2947,11 @@ const ArtifactReader = ({
           <p className="text-[11px] text-slate-400 mt-2 leading-relaxed">
             {keepsContent
               ? `${artifact.domain === 'practice' ? 'Practice' : 'Personal'} artifacts are yours, so either side is fine. The database copy follows you to another machine; disk does not.`
-              : 'The database copy follows you to another machine; disk does not. Anything in the database is readable by anyone holding the app bundle, so keep client IP out of it.'}
+              : 'The database copy follows you to another machine; disk does not.'}
           </p>
         </div>
       )}
 
-      {/* Only shown for an artifact that is actually in breach, so it cannot
-          become a general "move things out of the database" button — the one
-          direction that is always safe is the only one offered. */}
-      {leaked && (
-        <div className="mt-5 rounded-xl border border-red-200 bg-red-50 p-3.5">
-          <p className="text-[12px] text-red-800 leading-relaxed mb-2.5">
-            This is a <b>work</b> artifact, so its content belongs on this machine —
-            but the HTML is in Turso, which anyone who opens the app bundle can read.
-            {!artifact.filePath && ' There is no copy on disk yet, so the file is written first.'}
-          </p>
-          <button
-            onClick={() => onSetStorage('disk')}
-            disabled={storing}
-            className="px-3 py-2 rounded-lg text-xs font-semibold bg-red-600 hover:bg-red-700
-                       disabled:opacity-60 text-white transition-colors"
-          >
-            {storing ? 'Moving…' : 'Move to disk, remove from database'}
-          </button>
-        </div>
-      )}
     </div>
   );
 };
