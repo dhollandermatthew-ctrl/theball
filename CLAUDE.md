@@ -214,9 +214,22 @@ src-tauri/
 The release process is fully automated via GitHub Actions:
 
 ```bash
-git tag v0.2.0
-git push origin v0.2.0
+git tag v1.1.0
+git push origin v1.1.0
 ```
+
+Three files carry the version and must agree before tagging: `package.json`,
+`src-tauri/tauri.conf.json` (the one the updater actually compares) and
+`src-tauri/Cargo.toml`. Cargo.toml drifted to 0.1.37 while the others reached
+0.1.100 — nothing broke, because only tauri.conf.json is read, but a stale
+number there is a trap for anyone reading it to find out what is running.
+
+**Versioning (set at 1.0.0, Dec 2026).** Patch for a fix, minor for a feature,
+major only when a release can break data you already have — a schema change
+with an irreversible `CURRENT_STATE_VERSION` migration, or the app ceasing to
+be a single-user Turso-backed app. The previous scheme put everything in the
+patch digit and reached 0.1.100, which made the number carry no information
+beyond "newer". Do not restart a 0.x line.
 
 This triggers `.github/workflows/release.yml` which:
 1. Installs Node + Rust on `macos-latest`
