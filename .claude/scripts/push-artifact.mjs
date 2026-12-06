@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 // Push a Claude artifact into The Ball.
 //
-// Data governance: the HTML is written to disk on this machine and ONLY its
-// path goes to Turso. Never insert html_content / text_content — artifact
-// content must not leave the company.
+// Data governance: for a work artifact the HTML is written to disk on this
+// machine and ONLY its path goes to Turso. Content goes in the database for
+// 'personal' and 'practice', or when Matthew moves it there himself from the
+// app's storage switch — never automatically from here for work.
 import { createClient } from '@libsql/client';
 import { readFileSync, writeFileSync, mkdirSync } from 'fs';
 import { join, dirname } from 'path';
@@ -113,10 +114,11 @@ const client = createClient({ url: dbUrl, authToken });
 const id = Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
 const createdAt = new Date().toISOString();
 
-// The domains Matthew OWNS may keep their content in the database where he can
-// get at it later: 'personal' (his life) and 'practice' (his own method — the
-// processes and playbooks he is defining). Work artifacts are company material:
-// path only, content stays on this machine. Never widen this to cover 'work'.
+// The default for an automatic push: 'personal' and 'practice' keep their
+// content in the database, 'work' writes the path only. This script is not a
+// place to judge whether an artifact holds IP, so it takes the safe option —
+// Matthew can move a specific work artifact in afterwards with the storage
+// switch in the app, which asks him first. Keep this gate as it is.
 const DOMAINS_KEPT_IN_DB = ['personal', 'practice'];
 const storeContent = DOMAINS_KEPT_IN_DB.includes(domain) && filePath;
 const htmlForDb = storeContent ? readFileSync(filePath, 'utf8') : null;

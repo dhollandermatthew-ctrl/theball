@@ -276,13 +276,23 @@ held by *completed* tasks, since demoting those would rewrite the day.
 
 **localStorage is machine-local.** The offline cache in localStorage is tied to the specific machine/browser profile where the app runs. It is not a sync target — Turso is. Do not treat localStorage as the source of truth; it is a read-ahead cache.
 
-**Artifact content in the database is domain-gated.** `domainKeepsContentInDb`
-in `types.ts` is the single source of truth: `personal` and `practice` keep their
-HTML in Turso; `work` is company material and stores only `file_path`. The rule
-used to be restated inline at four call sites and one drifted, which is how work
-HTML reached the database — change the predicate, never the call sites. The line
-is OWNERSHIP, not subject matter: `practice` is Matthew's own method (processes
-and playbooks he is defining), which is business-related but his to carry.
+**Artifact content in the database: the line is IP, and the person draws it.**
+`domainKeepsContentInDb` in `types.ts` is the single source of truth for the
+DEFAULT applied on first save — `personal` and `practice` keep their HTML in
+Turso, `work` writes only `file_path`. It is a default, not a ban. Automatic
+paths (the store's insert, the MCP, `push-artifact.mjs`) stay gated, because
+nothing there is weighing whether the artifact holds IP. The storage switch in
+the artifact reader overrides it per artifact, for any domain, after asking a
+specific question — most work-domain artifacts here are processes Matthew wrote
+and are his to carry; a client spec is not, and no predicate can tell those
+apart. (Dec 2026: this replaced a hard ban on `work`, which blocked 22 of 24
+artifacts and made the switch inert. Matthew's call, with the stake stated.)
+
+Do not re-derive the rule inline — it used to be restated at four call sites and
+one drifted, which is how work HTML reached the database without anyone choosing
+it. `updateSavedArtifact` deliberately no longer force-nulls content for work:
+`updates` is the explicit ask, and forcing null there would undo the switch a
+second after it ran.
 
 **Env vars are baked into the frontend bundle.** `VITE_*` variables are inlined by Vite at build time. Anyone who extracts the `.app` bundle can read the Turso token. This is acceptable for a single-user personal app but means the Turso token should only grant access to this one database.
 

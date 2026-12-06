@@ -269,10 +269,18 @@
   // artifacts therefore keep their content on disk and put only a path in the
   // database.
   //
-  // This predicate exists because the rule used to be restated inline at four
-  // separate call sites, and one of them drifted — which is how work-artifact
-  // HTML reached the database. Add a domain and you change this function, not
-  // four conditions. Never extend it to cover 'work'.
+  // This predicate is the DEFAULT applied when an artifact is first saved, not
+  // a ban. The real line is IP, not domain: plenty of work-domain artifacts are
+  // Matthew's own process definitions, which are his to carry, while a product
+  // spec is not. No predicate can tell those apart, so the default is the safe
+  // one and the judgement is his — made per artifact, deliberately, through the
+  // storage switch in the reader (which asks before putting work content in).
+  //
+  // So: automatic paths (first save, the MCP, push-artifact.mjs) put work
+  // content on disk only. A human with the switch may override that for a
+  // specific artifact. Do not re-derive this rule inline anywhere — it used to
+  // be restated at four call sites and one drifted, which is how work HTML
+  // reached the database without anyone choosing it.
   export const domainKeepsContentInDb = (d: ArtifactDomain | undefined): boolean =>
     d === 'personal' || d === 'practice';
 

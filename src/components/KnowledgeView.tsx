@@ -2827,6 +2827,13 @@ const ArtifactReader = ({
           <span className="text-[9.5px] font-bold uppercase tracking-widest text-slate-400 truncate">
             {(artifact.topic || '').trim() || UNFILED}
           </span>
+          <span className="text-slate-300">·</span>
+          <span className={cn('text-[9.5px] font-bold uppercase tracking-widest shrink-0',
+            artifact.domain === 'personal' ? 'text-emerald-600'
+              : artifact.domain === 'practice' ? 'text-indigo-600'
+              : 'text-slate-400')}>
+            {artifact.domain || 'work'}
+          </span>
         </div>
         <button onClick={onClose} className="shrink-0 text-slate-400 hover:text-slate-900 p-1 -m-1 rounded">
           <X size={15} />
@@ -2918,27 +2925,21 @@ const ArtifactReader = ({
           <div className="inline-flex rounded-lg border border-slate-200 p-0.5 bg-slate-50">
             {(['disk', 'db'] as const).map((pos) => {
               const active = pos === 'db' ? !!artifact.htmlContent : !artifact.htmlContent;
-              const locked = pos === 'db' && !keepsContent;
               return (
                 <button
                   key={pos}
-                  onClick={() => !locked && !active && onSetStorage(pos)}
-                  disabled={storing || locked}
-                  title={locked
-                    ? 'Work artifacts cannot be stored in the database — the Turso token ships inside the app bundle, so anything in Turso has left the company'
-                    : pos === 'db'
-                      ? 'Keep the content in Turso so it travels to your other machines'
-                      : 'Keep the content on this machine only'}
+                  onClick={() => !active && onSetStorage(pos)}
+                  disabled={storing}
+                  title={pos === 'db'
+                    ? 'Keep the content in Turso so it travels to your other machines'
+                    : 'Keep the content on this machine only'}
                   className={cn(
                     'px-3 py-1.5 rounded-md text-[11.5px] font-semibold transition-colors inline-flex items-center gap-1.5',
-                    active ? 'bg-white text-slate-900 shadow-sm'
-                      : locked ? 'text-slate-300 cursor-not-allowed'
-                      : 'text-slate-500 hover:text-slate-800'
+                    active ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-800'
                   )}
                 >
                   {pos === 'db' ? <Database size={11} /> : <HardDrive size={11} />}
                   {pos === 'db' ? 'Database' : 'Disk'}
-                  {locked && <Lock size={9} />}
                 </button>
               );
             })}
@@ -2947,7 +2948,7 @@ const ArtifactReader = ({
           <p className="text-[11px] text-slate-400 mt-2 leading-relaxed">
             {keepsContent
               ? `${artifact.domain === 'practice' ? 'Practice' : 'Personal'} artifacts are yours, so either side is fine. The database copy follows you to another machine; disk does not.`
-              : 'Work artifacts are company material, so the database side is locked. The file stays on this machine and Turso holds only its path.'}
+              : 'The database copy follows you to another machine; disk does not. Anything in the database is readable by anyone holding the app bundle, so keep client IP out of it.'}
           </p>
         </div>
       )}
@@ -3325,23 +3326,29 @@ function ArtifactsPanel({
     }
   };
 
-  // The storage switch. Two positions, and the asymmetry between them is the
-  // governance rule, not an oversight:
+  // The storage switch. Either direction, any domain — the gate is a question
+  // rather than a refusal.
   //
-  //   → 'disk'  always allowed. Moving content OUT of Turso is the direction
-  //             that can never breach anything, so every domain may do it.
-  //   → 'db'    allowed only where domainKeepsContentInDb says so — 'personal'
-  //             and 'practice', the domains Matthew owns. For 'work' the
-  //             switch is locked, because VITE_* vars are inlined into the
-  //             .app bundle: the Turso token ships with the binary, so content
-  //             in Turso has effectively left the company. Never widen this.
+  // It used to refuse 'work' outright. That was the right shape while the rule
+  // was "work content never goes in the database", but the real line is IP,
+  // and domain is a crude stand-in for it: most work-domain artifacts here are
+  // process definitions Matthew wrote, which are his to carry, while a product
+  // spec is not. Nothing in the data distinguishes them, so the person does —
+  // once, per artifact, at the moment of moving it, with the actual stake
+  // spelled out (the Turso token is inlined into the .app, so the database is
+  // readable by anyone holding the bundle).
   //
-  // Both directions write the destination BEFORE clearing the source. Three
-  // work artifacts currently exist only in the database; stripping first would
-  // destroy them outright.
+  // Both directions write the destination BEFORE clearing the source. Several
+  // artifacts exist only in the database; stripping first would destroy them.
   const [storingId, setStoringId] = useState<string | null>(null);
+  const [confirmToDb, setConfirmToDb] = useState<SavedArtifact | null>(null);
   const setStorage = async (artifact: SavedArtifact, target: 'disk' | 'db') => {
-    if (target === 'db' && !domainKeepsContentInDb(artifact.domain)) return;
+    // Work content entering the database is the one move worth a pause.
+    if (target === 'db' && !domainKeepsContentInDb(artifact.domain) && confirmToDb?.id !== artifact.id) {
+      setConfirmToDb(artifact);
+      return;
+    }
+    setConfirmToDb(null);
     setStoringId(artifact.id);
     try {
       if (target === 'db') {
@@ -3789,6 +3796,35 @@ function ArtifactsPanel({
                   Edit Details
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* The IP checkpoint. Not "are you sure?" — a specific question, asked
+          once per move, because the person is the only thing that can tell a
+          process he wrote from a client's material. */}
+      {confirmToDb && (
+        <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/40 backdrop-blur-sm">
+          <div className="bg-white rounded-xl shadow-2xl p-6 w-[420px]">
+            <h2 className="text-base font-semibold text-slate-800">Put this in the database?</h2>
+            <p className="text-[13px] font-semibold text-slate-900 mt-2">{confirmToDb.title}</p>
+            <div className="mt-3 rounded-lg bg-amber-50 border border-amber-200 p-3 text-[12px] leading-relaxed text-amber-900">
+              The Turso token is baked into the app bundle, so anything in the database can be read
+              by anyone who has a copy of The Ball. Fine for a process you wrote. Not fine for
+              client material, customer data, or anything you would not carry out of Rezolve.
+            </div>
+            <div className="flex items-center gap-2 mt-5">
+              <button onClick={() => setConfirmToDb(null)}
+                className="ml-auto px-4 py-2 text-sm rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50">
+                Cancel
+              </button>
+              <button
+                onClick={() => setStorage(confirmToDb, 'db')}
+                className="px-4 py-2 text-sm rounded-lg bg-indigo-600 text-white hover:bg-indigo-700 font-medium"
+              >
+                No IP in here — store it
+              </button>
             </div>
           </div>
         </div>

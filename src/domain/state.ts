@@ -1207,11 +1207,12 @@ loadGoals: (goals) =>
               topic: artifact.topic ?? null,
               summary: artifact.summary ?? null,
               filePath: artifact.filePath ?? null,
-              // Content in the database is for the domains Matthew OWNS —
-              // 'personal' (his life) and 'practice' (his own method). Anything
-              // work-domain is company material and stays on this machine as a
-              // file, with only its path in Turso. The rule lives in
-              // domainKeepsContentInDb; never relax it to cover 'work'.
+              // The default on FIRST save: work content goes to disk and only
+              // its path to Turso. This is the automatic path, where nobody is
+              // weighing whether the artifact holds IP, so it takes the safe
+              // option. Matthew can override it afterwards per artifact with
+              // the storage switch. Keep this gate — relaxing it would put
+              // work content in the database without anyone choosing it.
               ...(domainKeepsContentInDb(artifact.domain)
                 ? {
                     htmlContent: artifact.htmlContent ?? null,
@@ -1235,21 +1236,20 @@ loadGoals: (goals) =>
           if (!artifact) return;
           Object.assign(artifact, updates);
           artifact.version = (artifact.version ?? 1) + 1;
-          // Same rule as the insert above. `...updates` would otherwise spread
-          // htmlContent/textContent straight to Turso on any edit, which is how
-          // a work artifact's HTML ended up there once already. For work rows
-          // these are forced to null so an earlier leak is cleaned up rather
-          // than left behind — including when an artifact is RE-TAGGED from a
-          // carried domain to work, which must evict content already stored.
-          const isPersonal = domainKeepsContentInDb(artifact.domain);
+          // Content moves in and out of the database only when something asks
+          // it to, and `updates` is that ask: the storage switch is the one
+          // caller that sets htmlContent/textContent, and it confirms with
+          // Matthew first on a work artifact. This used to force null for work
+          // on EVERY update, which was right while the domain was a hard ban —
+          // but it would now silently undo the switch a second after it ran.
+          // The automatic paths stay gated: see the insert above, which still
+          // refuses to put work content in without anyone choosing it.
           enqueue({
             type: "update",
             table: "savedArtifacts",
             id,
             data: {
               ...updates,
-              htmlContent: isPersonal ? updates.htmlContent : null,
-              textContent: isPersonal ? updates.textContent : null,
               tags: updates.tags !== undefined ? JSON.stringify(updates.tags) : undefined,
               meta: updates.meta !== undefined ? (updates.meta ? JSON.stringify(updates.meta) : null) : undefined,
               version: artifact.version,
