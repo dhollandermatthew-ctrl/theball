@@ -2803,7 +2803,6 @@ const ArtifactReader = ({
   const typeInfo = resolveType(artifact);
   const opened = artifact.lastViewedAt;
   const age = opened ? Math.round((Date.now() - new Date(opened).getTime()) / 86400000) : null;
-  const keepsContent = domainKeepsContentInDb(artifact.domain);
   // A link-only artifact has nothing to download and nothing to move.
   const hasContent = !!artifact.htmlContent || !!artifact.filePath;
 
@@ -2944,11 +2943,6 @@ const ArtifactReader = ({
             })}
             {storing && <Loader2 size={13} className="animate-spin text-slate-400 self-center mx-2" />}
           </div>
-          <p className="text-[11px] text-slate-400 mt-2 leading-relaxed">
-            {keepsContent
-              ? `${artifact.domain === 'practice' ? 'Practice' : 'Personal'} artifacts are yours, so either side is fine. The database copy follows you to another machine; disk does not.`
-              : 'The database copy follows you to another machine; disk does not.'}
-          </p>
         </div>
       )}
 
