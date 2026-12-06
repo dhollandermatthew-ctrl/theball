@@ -24,7 +24,7 @@ import {
   ChevronLeft, ChevronRight, ChevronDown, BookOpen,
   Layers, Send, Loader2, Edit3, ArrowLeft, Mic, Download,
   Terminal, Zap, Copy, Check, Link2, Share2, Pin, PinOff, ClipboardCopy,
-  RefreshCw, ExternalLink, Database, ShieldCheck,
+  RefreshCw, ExternalLink, Database, ShieldCheck, HardDrive, Lock,
 } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { open as shellOpen } from '@tauri-apps/plugin-shell';
@@ -2765,7 +2765,8 @@ const ArtifactTableRow = ({
 // domainKeepsContentInDb, so a work artifact whose content is sitting in Turso
 // says so in plain words instead of hiding until someone runs a query.
 const ArtifactReader = ({
-  artifact, onClose, onOpen, onCopyId, copied, onEdit, onMoveToDisk, moving,
+  artifact, onClose, onOpen, onCopyId, copied, onEdit,
+  onSetStorage, storing, onDownload, downloading,
 }: {
   artifact: SavedArtifact;
   onClose: () => void;
@@ -2773,8 +2774,10 @@ const ArtifactReader = ({
   onCopyId: (e: React.MouseEvent) => void;
   copied: boolean;
   onEdit: () => void;
-  onMoveToDisk: () => void;
-  moving: boolean;
+  onSetStorage: (target: 'disk' | 'db') => void;
+  storing: boolean;
+  onDownload: () => void;
+  downloading: boolean;
 }) => {
   const typeInfo = resolveType(artifact);
   const opened = artifact.lastViewedAt;
@@ -2783,6 +2786,8 @@ const ArtifactReader = ({
   // A work artifact whose HTML is sitting in Turso. The rule says its content
   // belongs on this machine and only its path belongs in the database.
   const leaked = !keepsContent && !!artifact.htmlContent;
+  // A link-only artifact has nothing to download and nothing to move.
+  const hasContent = !!artifact.htmlContent || !!artifact.filePath;
 
   const Fact = ({ label, children }: { label: string; children: React.ReactNode }) => (
     <div className="min-w-0">
@@ -2862,7 +2867,61 @@ const ArtifactReader = ({
           className="px-3 py-2 rounded-lg text-xs font-semibold border border-slate-200 text-slate-700 hover:bg-slate-50 transition-colors">
           Edit
         </button>
+        {/* A download is a copy into this machine's own Downloads folder, so it
+            is offered whatever the domain — nothing crosses a boundary that the
+            artifact has not already crossed by being on this laptop. */}
+        <button onClick={onDownload} disabled={downloading || !hasContent}
+          title={hasContent ? 'Save a copy to Downloads' : 'This artifact is a link only — there is no file to save'}
+          className="px-3 py-2 rounded-lg text-xs font-semibold border border-slate-200 text-slate-700
+                     hover:bg-slate-50 disabled:opacity-40 transition-colors inline-flex items-center gap-1.5">
+          <Download size={12} />
+          {downloading ? 'Saving…' : 'Download'}
+        </button>
       </div>
+
+      {/* The storage switch. Both directions write the destination before
+          clearing the source, so a failure can never lose an artifact. */}
+      {hasContent && (
+        <div className="mt-5">
+          <div className="text-[9.5px] font-bold uppercase tracking-widest text-slate-400 mb-2">
+            Where the content lives
+          </div>
+          <div className="inline-flex rounded-lg border border-slate-200 p-0.5 bg-slate-50">
+            {(['disk', 'db'] as const).map((pos) => {
+              const active = pos === 'db' ? !!artifact.htmlContent : !artifact.htmlContent;
+              const locked = pos === 'db' && !keepsContent;
+              return (
+                <button
+                  key={pos}
+                  onClick={() => !locked && !active && onSetStorage(pos)}
+                  disabled={storing || locked}
+                  title={locked
+                    ? 'Work artifacts cannot be stored in the database — the Turso token ships inside the app bundle, so anything in Turso has left the company'
+                    : pos === 'db'
+                      ? 'Keep the content in Turso so it travels to your other machines'
+                      : 'Keep the content on this machine only'}
+                  className={cn(
+                    'px-3 py-1.5 rounded-md text-[11.5px] font-semibold transition-colors inline-flex items-center gap-1.5',
+                    active ? 'bg-white text-slate-900 shadow-sm'
+                      : locked ? 'text-slate-300 cursor-not-allowed'
+                      : 'text-slate-500 hover:text-slate-800'
+                  )}
+                >
+                  {pos === 'db' ? <Database size={11} /> : <HardDrive size={11} />}
+                  {pos === 'db' ? 'Database' : 'Disk'}
+                  {locked && <Lock size={9} />}
+                </button>
+              );
+            })}
+            {storing && <Loader2 size={13} className="animate-spin text-slate-400 self-center mx-2" />}
+          </div>
+          <p className="text-[11px] text-slate-400 mt-2 leading-relaxed">
+            {keepsContent
+              ? `${artifact.domain === 'practice' ? 'Practice' : 'Personal'} artifacts are yours, so either side is fine. The database copy follows you to another machine; disk does not.`
+              : 'Work artifacts are company material, so the database side is locked. The file stays on this machine and Turso holds only its path.'}
+          </p>
+        </div>
+      )}
 
       {/* Only shown for an artifact that is actually in breach, so it cannot
           become a general "move things out of the database" button — the one
@@ -2875,12 +2934,12 @@ const ArtifactReader = ({
             {!artifact.filePath && ' There is no copy on disk yet, so the file is written first.'}
           </p>
           <button
-            onClick={onMoveToDisk}
-            disabled={moving}
+            onClick={() => onSetStorage('disk')}
+            disabled={storing}
             className="px-3 py-2 rounded-lg text-xs font-semibold bg-red-600 hover:bg-red-700
                        disabled:opacity-60 text-white transition-colors"
           >
-            {moving ? 'Moving…' : 'Move to disk, remove from database'}
+            {storing ? 'Moving…' : 'Move to disk, remove from database'}
           </button>
         </div>
       )}
@@ -3104,7 +3163,6 @@ function ArtifactsPanel({
   // apart. Only ever ONE preview is mounted (these run to 1.6MB), and it loads
   // after a short dwell so sweeping the list doesn't read sixteen files.
   const [preview, setPreview] = useState<{ id: string; html: string } | null>(null);
-  const [storingId, setStoringId] = useState<string | null>(null);
   const hoverTimer = useRef<number | null>(null);
   const hoverSeq = useRef(0);
 
@@ -3206,46 +3264,73 @@ function ArtifactsPanel({
     setViewingHtml(null);
   };
 
-  // Keeping an artifact in the database is a per-artifact choice, not a
-  // blanket rule — you pick the ones you want to keep hold of. Personal only:
-  // work artifacts are company material and the button is never offered.
-  const toggleStoredInDb = async (e: React.MouseEvent, artifact: SavedArtifact) => {
-    e.stopPropagation();
-    if (!domainKeepsContentInDb(artifact.domain)) return;
+  // Fetch an artifact's HTML from wherever it currently lives. Returns null
+  // only when there is genuinely nothing to read.
+  const readArtifactHtml = async (artifact: SavedArtifact): Promise<string | null> => {
+    if (artifact.htmlContent) return artifact.htmlContent;
+    if (!artifact.filePath) return null;
+    const bytes: number[] = await invoke('read_knowledge_file', { path: artifact.filePath });
+    const html = new TextDecoder().decode(new Uint8Array(bytes));
+    return html.length > 0 ? html : null;
+  };
 
-    if (artifact.htmlContent) {
-      // Explicit null, not undefined — Drizzle skips undefined columns, so
-      // undefined would leave the old content sitting in the database.
-      onUpdate(artifact.id, { htmlContent: null, textContent: null });
-      return;
-    }
-    if (!artifact.filePath) return;
-    setStoringId(artifact.id);
+  // Where an artifact's content lives. A download is a copy into the user's own
+  // Downloads folder, which is this machine either way, so it is offered for
+  // every artifact regardless of domain.
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  const downloadArtifact = async (artifact: SavedArtifact) => {
+    setDownloadingId(artifact.id);
     try {
-      const bytes: number[] = await invoke('read_knowledge_file', { path: artifact.filePath });
-      const html = new TextDecoder().decode(new Uint8Array(bytes));
-      onUpdate(artifact.id, { htmlContent: html });
-    } catch {
-      // File unreadable — leave the artifact exactly as it was.
+      const html = await readArtifactHtml(artifact);
+      if (!html) {
+        alert('There is no content to download — this artifact is a link only.');
+        return;
+      }
+      const name = artifact.fileName || `${slugForFile(artifact.title)}.html`;
+      const path = await invoke<string>('save_to_downloads', { filename: name, content: html });
+      await invoke('reveal_in_finder', { path });
+    } catch (err) {
+      alert(`Could not download the file.\n\n${String(err)}`);
     } finally {
-      setStoringId(null);
+      setDownloadingId(null);
     }
   };
 
-  // Repatriate a work artifact: get the HTML onto this machine, THEN drop it
-  // from Turso. Order matters — three of these exist only in the database, so
-  // stripping first would destroy them outright.
-  const [movingId, setMovingId] = useState<string | null>(null);
-  const moveToDisk = async (artifact: SavedArtifact) => {
-    if (!artifact.htmlContent) return;
-    setMovingId(artifact.id);
+  // The storage switch. Two positions, and the asymmetry between them is the
+  // governance rule, not an oversight:
+  //
+  //   → 'disk'  always allowed. Moving content OUT of Turso is the direction
+  //             that can never breach anything, so every domain may do it.
+  //   → 'db'    allowed only where domainKeepsContentInDb says so — 'personal'
+  //             and 'practice', the domains Matthew owns. For 'work' the
+  //             switch is locked, because VITE_* vars are inlined into the
+  //             .app bundle: the Turso token ships with the binary, so content
+  //             in Turso has effectively left the company. Never widen this.
+  //
+  // Both directions write the destination BEFORE clearing the source. Three
+  // work artifacts currently exist only in the database; stripping first would
+  // destroy them outright.
+  const [storingId, setStoringId] = useState<string | null>(null);
+  const setStorage = async (artifact: SavedArtifact, target: 'disk' | 'db') => {
+    if (target === 'db' && !domainKeepsContentInDb(artifact.domain)) return;
+    setStoringId(artifact.id);
     try {
+      if (target === 'db') {
+        if (artifact.htmlContent) return;            // already there
+        const html = await readArtifactHtml(artifact);
+        if (!html) { alert('There is no file to read, so nothing was changed.'); return; }
+        onUpdate(artifact.id, { htmlContent: html });
+        return;
+      }
+
+      // → disk
+      if (!artifact.htmlContent) return;             // already there
       let path = artifact.filePath;
       let name = artifact.fileName;
 
       // If a file is already there and readable, trust it rather than
-      // overwriting — the copy on disk may well be newer than the one that
-      // leaked into the database.
+      // overwriting — the copy on disk may well be newer than the one in the
+      // database.
       let onDisk = false;
       if (path) {
         try {
@@ -3253,28 +3338,21 @@ function ArtifactsPanel({
           onDisk = bytes.length > 0;
         } catch { onDisk = false; }
       }
-
       if (!onDisk) {
         name = `${slugForFile(artifact.title)}.html`;
-        path = await invoke<string>('save_artifact_file', {
-          filename: name,
-          content: artifact.htmlContent,
-        });
+        path = await invoke<string>('save_artifact_file', { filename: name, content: artifact.htmlContent });
       }
 
-      // Only now is it safe to let go of the database copy.
-      onUpdate(artifact.id, {
-        filePath: path,
-        fileName: name,
-        htmlContent: null,
-        textContent: null,
-      });
+      // Only now is it safe to let go of the database copy. Explicit null, not
+      // undefined — Drizzle skips undefined columns, so undefined would leave
+      // the old content sitting in Turso.
+      onUpdate(artifact.id, { filePath: path, fileName: name, htmlContent: null, textContent: null });
     } catch (err) {
-      // Write failed — say so and change NOTHING. Silently leaving the
-      // artifact as it was is the right outcome; silently stripping is not.
-      alert(`Could not write the file, so nothing was changed.\n\n${String(err)}`);
+      // Something failed — say so and change NOTHING. Leaving the artifact as
+      // it was is the right outcome; silently stripping is not.
+      alert(`Could not move the content, so nothing was changed.\n\n${String(err)}`);
     } finally {
-      setMovingId(null);
+      setStoringId(null);
     }
   };
 
@@ -3407,7 +3485,7 @@ function ArtifactsPanel({
           )}
           {domainKeepsContentInDb(artifact.domain) && artifact.filePath && (
             <button
-              onClick={(e) => toggleStoredInDb(e, artifact)}
+              onClick={(e) => { e.stopPropagation(); setStorage(artifact, artifact.htmlContent ? 'disk' : 'db'); }}
               disabled={storingId === artifact.id}
               title={
                 artifact.htmlContent
@@ -3627,8 +3705,10 @@ function ArtifactsPanel({
                 onCopyId={(e) => handleCopyId(e, selected.id)}
                 copied={copiedId === selected.id}
                 onEdit={() => onEdit(selected)}
-                onMoveToDisk={() => moveToDisk(selected)}
-                moving={movingId === selected.id}
+                onSetStorage={(target) => setStorage(selected, target)}
+                storing={storingId === selected.id}
+                onDownload={() => downloadArtifact(selected)}
+                downloading={downloadingId === selected.id}
               />
             </aside>
           )}
