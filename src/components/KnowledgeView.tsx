@@ -2765,7 +2765,7 @@ const ArtifactTableRow = ({
 // domainKeepsContentInDb, so a work artifact whose content is sitting in Turso
 // says so in plain words instead of hiding until someone runs a query.
 const ArtifactReader = ({
-  artifact, onClose, onOpen, onCopyId, copied, onEdit,
+  artifact, onClose, onOpen, onCopyId, copied, onEdit, onDelete,
   onSetStorage, storing, onDownload, downloading,
 }: {
   artifact: SavedArtifact;
@@ -2774,6 +2774,7 @@ const ArtifactReader = ({
   onCopyId: (e: React.MouseEvent) => void;
   copied: boolean;
   onEdit: () => void;
+  onDelete: () => void;
   onSetStorage: (target: 'disk' | 'db') => void;
   storing: boolean;
   onDownload: () => void;
@@ -2876,6 +2877,15 @@ const ArtifactReader = ({
                      hover:bg-slate-50 disabled:opacity-40 transition-colors inline-flex items-center gap-1.5">
           <Download size={12} />
           {downloading ? 'Saving…' : 'Download'}
+        </button>
+        {/* Pushed to the right and given no fill: it is the one button here
+            you cannot take back, so it should never be the one you hit by
+            muscle memory. */}
+        <button onClick={onDelete} title="Remove from the library"
+          className="ml-auto px-3 py-2 rounded-lg text-xs font-semibold text-slate-400
+                     hover:text-red-600 hover:bg-red-50 transition-colors inline-flex items-center gap-1.5">
+          <Trash2 size={12} />
+          Delete
         </button>
       </div>
 
@@ -3423,129 +3433,6 @@ function ArtifactsPanel({
   });
   const showGrouped = !activeTagFilter && !q;
 
-  // One row per artifact. Title carries the scan; everything else is quiet.
-  // `showType` is only on in flat/search mode — when grouped, the header says it.
-  const ArtifactRow = ({ artifact, showType = false }: { artifact: SavedArtifact; showType?: boolean }) => {
-    const typeInfo = resolveType(artifact);
-    const line = cardLine(artifact);
-    const isFlashing = flashId === artifact.id;
-    const date = artifact.lastViewedAt || artifact.updatedAt || artifact.createdAt;
-    const age = freshness(artifact);
-
-    return (
-      <div
-        onClick={() => handleCardClick(artifact)}
-        onMouseEnter={() => startHover(artifact)}
-        onMouseLeave={cancelHover}
-        className={`group flex items-center gap-3 pl-3 pr-2.5 py-2 rounded-lg cursor-pointer border transition-colors
-          ${isFlashing ? 'border-indigo-300 bg-indigo-50/60' : 'border-transparent hover:border-slate-200 hover:bg-slate-50'}
-        `}
-      >
-        <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${typeInfo.dot}`} />
-
-        <div className="flex-1 min-w-0">
-          <div className="flex items-baseline gap-2">
-            <h3 className="text-[13.5px] font-semibold text-slate-800 leading-tight truncate">
-              {artifact.title}
-            </h3>
-            {showType && (
-              <span className={`text-[9px] font-semibold uppercase tracking-wide shrink-0 ${typeInfo.chip}`}>
-                {typeInfo.label}
-              </span>
-            )}
-          </div>
-          {line && <p className="text-[11.5px] text-slate-500 leading-snug truncate mt-0.5">{line}</p>}
-        </div>
-
-        {/* A stale row says so IN PLACE OF its date — the date is the thing you
-            stop being able to trust, and swapping keeps the row one line. */}
-        <span
-          className={`text-[10px] shrink-0 tabular-nums group-hover:opacity-0 transition-opacity ${
-            age.stale ? 'text-amber-600 font-medium' : 'text-slate-400'
-          }`}
-          title={age.stale ? `Not verified in ${age.days} days — open it, then mark it verified` : undefined}
-        >
-          {age.stale
-            ? age.label
-            : new Date(date).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
-        </span>
-
-        <div
-          className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity shrink-0 -ml-12"
-          onClick={(e) => e.stopPropagation()}
-        >
-          {artifact.url && (
-            <button
-              onClick={(e) => { e.stopPropagation(); shellOpen(artifact.url!); }}
-              title="Open in Claude"
-              className="p-1.5 rounded hover:bg-indigo-50 text-slate-400 hover:text-indigo-600 transition-colors"
-            >
-              <ExternalLink size={12} />
-            </button>
-          )}
-          {domainKeepsContentInDb(artifact.domain) && artifact.filePath && (
-            <button
-              onClick={(e) => { e.stopPropagation(); setStorage(artifact, artifact.htmlContent ? 'disk' : 'db'); }}
-              disabled={storingId === artifact.id}
-              title={
-                artifact.htmlContent
-                  ? 'Kept in the database — click to remove (the file on disk stays)'
-                  : 'Keep a copy in the database so it travels with you'
-              }
-              className={`p-1.5 rounded transition-colors ${
-                artifact.htmlContent
-                  ? 'text-emerald-600 hover:bg-emerald-50'
-                  : 'text-slate-400 hover:bg-slate-100 hover:text-slate-700'
-              }`}
-            >
-              {storingId === artifact.id
-                ? <Loader2 size={12} className="animate-spin" />
-                : <Database size={12} />}
-            </button>
-          )}
-          <button
-            onClick={(e) => {
-              e.stopPropagation();
-              onUpdate(artifact.id, { lastVerified: new Date().toISOString(), status: 'active' });
-            }}
-            title={
-              age.verified
-                ? `Verified ${age.days}d ago — mark it checked again`
-                : 'Mark verified — you have read this and it is still true'
-            }
-            className={`p-1.5 rounded transition-colors ${
-              age.stale
-                ? 'text-amber-600 hover:bg-amber-50'
-                : 'text-slate-400 hover:bg-slate-100 hover:text-slate-700'
-            }`}
-          >
-            <ShieldCheck size={12} />
-          </button>
-          <button
-            onClick={(e) => handleCopyId(e, artifact.id)}
-            title="Copy artifact ID (for MCP)"
-            className="p-1.5 rounded hover:bg-slate-100 text-slate-400 hover:text-slate-700 transition-colors"
-          >
-            {copiedId === artifact.id ? <Check size={12} className="text-green-600" /> : <Copy size={12} />}
-          </button>
-          <button
-            onClick={(e) => { e.stopPropagation(); onEdit(artifact); }}
-            title="Edit details"
-            className="p-1.5 rounded hover:bg-slate-100 text-slate-400 hover:text-slate-600 transition-colors"
-          >
-            <Edit3 size={12} />
-          </button>
-          <button
-            onClick={(e) => { e.stopPropagation(); setConfirmDeleteId(artifact.id); }}
-            title="Remove"
-            className="p-1.5 rounded hover:bg-red-50 text-slate-400 hover:text-red-500 transition-colors"
-          >
-            <Trash2 size={12} />
-          </button>
-        </div>
-      </div>
-    );
-  };
 
   return (
     <div className="h-full flex flex-col gap-4">
@@ -3705,6 +3592,7 @@ function ArtifactsPanel({
                 onCopyId={(e) => handleCopyId(e, selected.id)}
                 copied={copiedId === selected.id}
                 onEdit={() => onEdit(selected)}
+                onDelete={() => setConfirmDeleteId(selected.id)}
                 onSetStorage={(target) => setStorage(selected, target)}
                 storing={storingId === selected.id}
                 onDownload={() => downloadArtifact(selected)}
@@ -3885,28 +3773,74 @@ function ArtifactsPanel({
         </div>
       )}
 
-      {/* Delete confirm */}
-      {confirmDeleteId && (
-        <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/40 backdrop-blur-sm">
-          <div className="bg-white rounded-xl shadow-2xl p-6 w-[320px]">
-            <h2 className="text-base font-semibold text-slate-800">Remove this artifact?</h2>
-            <p className="text-sm text-slate-500 mt-1">
-              {artifacts.find((a) => a.id === confirmDeleteId)?.title}
-            </p>
-            <div className="flex justify-end gap-2 mt-5">
-              <button onClick={() => setConfirmDeleteId(null)} className="px-4 py-2 text-sm rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50">
-                Cancel
-              </button>
-              <button
-                onClick={() => { onDelete(confirmDeleteId); setConfirmDeleteId(null); }}
-                className="px-4 py-2 text-sm rounded-lg bg-red-600 text-white hover:bg-red-700 font-medium"
-              >
-                Remove
-              </button>
+      {/* Delete confirm. The dialog works out what is ACTUALLY lost rather than
+          asking "are you sure?" about an unknown. The two cases are not alike:
+          an artifact with a file on disk loses only its library entry, while a
+          database-only artifact is gone for good — three of the delivery
+          artifacts are in exactly that state. */}
+      {confirmDeleteId && (() => {
+        const doomed = artifacts.find((a) => a.id === confirmDeleteId);
+        if (!doomed) return null;
+        const onDisk = !!doomed.filePath;
+        const onlyCopy = !onDisk && !!doomed.htmlContent;
+        return (
+          <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/40 backdrop-blur-sm">
+            <div className="bg-white rounded-xl shadow-2xl p-6 w-[400px]">
+              <h2 className="text-base font-semibold text-slate-800">Delete this artifact?</h2>
+              <p className="text-[13px] font-semibold text-slate-900 mt-2">{doomed.title}</p>
+
+              <div className={cn('mt-3 rounded-lg p-3 text-[12px] leading-relaxed',
+                onlyCopy ? 'bg-red-50 border border-red-200 text-red-800'
+                         : 'bg-slate-50 border border-slate-200 text-slate-600')}>
+                {onlyCopy ? (
+                  <>
+                    <b>This is the only copy.</b> The content lives in the database and
+                    there is no file on disk, so deleting it cannot be undone. Download
+                    it first if you might want it back.
+                  </>
+                ) : onDisk ? (
+                  <>
+                    Only the library entry goes. The file stays on disk at{' '}
+                    <span className="font-mono text-[11px] break-all">{doomed.fileName}</span>,
+                    so you can always save it again.
+                  </>
+                ) : (
+                  <>This artifact is a link only — there is no content to lose.</>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2 mt-5">
+                {onlyCopy && (
+                  <button
+                    onClick={() => downloadArtifact(doomed)}
+                    disabled={downloadingId === doomed.id}
+                    className="px-3 py-2 text-xs font-semibold rounded-lg border border-slate-200
+                               text-slate-700 hover:bg-slate-50 disabled:opacity-50 inline-flex items-center gap-1.5"
+                  >
+                    <Download size={12} />
+                    {downloadingId === doomed.id ? 'Saving…' : 'Download first'}
+                  </button>
+                )}
+                <button onClick={() => setConfirmDeleteId(null)}
+                  className="ml-auto px-4 py-2 text-sm rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50">
+                  Cancel
+                </button>
+                <button
+                  onClick={() => {
+                    onDelete(confirmDeleteId);
+                    setConfirmDeleteId(null);
+                    // The reader is showing the row that no longer exists.
+                    if (selectedId === confirmDeleteId) setSelectedId(null);
+                  }}
+                  className="px-4 py-2 text-sm rounded-lg bg-red-600 text-white hover:bg-red-700 font-medium"
+                >
+                  Delete
+                </button>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 }
