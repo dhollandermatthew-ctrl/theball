@@ -123,15 +123,47 @@ const DOMAINS_KEPT_IN_DB = ['personal', 'practice'];
 const storeContent = DOMAINS_KEPT_IN_DB.includes(domain) && filePath;
 const htmlForDb = storeContent ? readFileSync(filePath, 'utf8') : null;
 
-await client.execute({
-  sql: `INSERT INTO saved_artifacts
-          (id, url, title, description, summary, type, domain, topic, tags, file_path, file_name, html_content, createdAt)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  args: [id, url, title, description, summary, type, domain, topic, tags, filePath, fileName, htmlForDb, createdAt],
+// Re-pushing an artifact UPDATES the row it already has. This used to insert
+// unconditionally with a fresh random id, so every re-push left another copy
+// in the library under the same title — and because the filename is a slug of
+// the title, both rows then pointed at the same file on disk, the second push
+// having overwritten the first's content. That is where the duplicate Fast
+// Start rows came from. Match on title first (what a re-push really means),
+// then on file_name for a row saved before titles settled.
+const found = await client.execute({
+  sql: `SELECT id, createdAt FROM saved_artifacts
+        WHERE title = ? OR (file_name IS NOT NULL AND file_name = ?) LIMIT 1`,
+  args: [title, fileName],
 });
+const existing = found.rows[0];
+const now = new Date().toISOString();
 
-console.log(`✓ Saved: "${title}"  [${type} · ${domain}]`);
-console.log(`  ID: ${id}`);
+if (existing) {
+  // html_content is only ever WRITTEN here, never cleared: if Matthew moved
+  // this artifact into the database with the storage switch, a re-push must
+  // not quietly move it back out.
+  await client.execute({
+    sql: `UPDATE saved_artifacts
+            SET url=?, title=?, description=?, summary=?, type=?, domain=?, topic=?,
+                tags=?, file_path=COALESCE(?, file_path), file_name=COALESCE(?, file_name),
+                html_content=COALESCE(?, html_content), updatedAt=?
+          WHERE id=?`,
+    args: [url, title, description, summary, type, domain, topic, tags,
+           filePath, fileName, htmlForDb, now, existing.id],
+  });
+} else {
+  await client.execute({
+    sql: `INSERT INTO saved_artifacts
+            (id, url, title, description, summary, type, domain, topic, tags, file_path, file_name, html_content, createdAt, updatedAt)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    args: [id, url, title, description, summary, type, domain, topic, tags, filePath, fileName, htmlForDb, createdAt, createdAt],
+  });
+}
+
+console.log(existing
+  ? `✓ Updated: "${title}"  [${type} · ${domain}]`
+  : `✓ Saved: "${title}"  [${type} · ${domain}]`);
+console.log(`  ID: ${existing ? existing.id : id}`);
 if (filePath) {
   console.log(`  HTML: ${Math.round(readFileSync(filePath, 'utf8').length / 1024)}KB → ${filePath}`);
   console.log(storeContent

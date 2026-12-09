@@ -1236,6 +1236,14 @@ loadGoals: (goals) =>
           if (!artifact) return;
           Object.assign(artifact, updates);
           artifact.version = (artifact.version ?? 1) + 1;
+          // Every edit stamps updatedAt, because the library's date column
+          // reads it: an artifact that was reworked today must not still show
+          // the day it was first pushed. Opening one does NOT come through
+          // here — touchArtifactViewed writes lastViewedAt alone — so reading
+          // an artifact never makes it look freshly edited.
+          if (updates.updatedAt === undefined) {
+            artifact.updatedAt = new Date().toISOString();
+          }
           // Content moves in and out of the database only when something asks
           // it to, and `updates` is that ask: the storage switch is the one
           // caller that sets htmlContent/textContent, and it confirms with
@@ -1253,6 +1261,7 @@ loadGoals: (goals) =>
               tags: updates.tags !== undefined ? JSON.stringify(updates.tags) : undefined,
               meta: updates.meta !== undefined ? (updates.meta ? JSON.stringify(updates.meta) : null) : undefined,
               version: artifact.version,
+              updatedAt: artifact.updatedAt,
             },
           });
         }),

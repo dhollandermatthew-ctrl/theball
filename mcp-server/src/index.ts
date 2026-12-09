@@ -8,7 +8,7 @@ import { createClient } from '@libsql/client';
 import { config } from 'dotenv';
 import { resolve, dirname, join } from 'path';
 import { fileURLToPath } from 'url';
-import { writeFileSync, mkdirSync, existsSync } from 'fs';
+import { writeFileSync, mkdirSync, existsSync, statSync } from 'fs';
 
 // Load .env from the project root (one level up from mcp-server/)
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -343,10 +343,10 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
     {
       name: 'create_artifact',
       description:
-        "Save a new artifact to The Ball. If a row with the same url already exists it is updated in place (upsert). Store the URL so the artifact can be opened in Claude later. The meta field carries structured metadata written by /understand.\n\nTITLE GRAMMAR (enforced): titles are 'Topic — Qualifier'. Never put the type in the title. Do NOT write '[Breakdown] Evals', 'Ref [MCPs] Understanding MCPs' or 'Foo — Decision Walkthrough'; write 'Evals', 'MCPs — PM Mental Model', 'Foo'. Leading [brackets] and leading type words are stripped automatically and reported back in `notes`.",
+        "Save a new artifact to The Ball. REQUIRES htmlContent: the file is written to disk FIRST and the row is only created once the bytes are on disk, so a saved artifact always has content behind it. If a row with the same url already exists it is updated in place (upsert). Store the URL so the artifact can be opened in Claude later. The meta field carries structured metadata written by /understand.\n\nTITLE GRAMMAR (enforced): titles are 'Topic — Qualifier'. Never put the type in the title. Do NOT write '[Breakdown] Evals', 'Ref [MCPs] Understanding MCPs' or 'Foo — Decision Walkthrough'; write 'Evals', 'MCPs — PM Mental Model', 'Foo'. Leading [brackets] and leading type words are stripped automatically and reported back in `notes`.",
       inputSchema: {
         type: 'object',
-        required: ['title', 'description', 'type'],
+        required: ['title', 'description', 'type', 'htmlContent'],
         properties: {
           title: { type: 'string', description: "'Topic — Qualifier'. Topic is 1-4 words. No type prefix, no [brackets]. Under 70 chars." },
           type: {
@@ -367,7 +367,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
           description: { type: 'string', description: 'Long-form. Used for search and RAG, not shown on the card.' },
           url: { type: 'string', description: 'claude.ai artifact URL — used as the upsert key' },
           fileName: { type: 'string', description: 'Suggested filename (e.g. "rezolve-overview.html")' },
-          htmlContent: { type: 'string', description: 'Full HTML content of the artifact — saved to ~/Documents/Claude/Projects/Me & My Work/13. Artifacts/ on disk (not stored in DB)' },
+          htmlContent: { type: 'string', description: 'REQUIRED. Full HTML content of the artifact — written to ~/Documents/Claude/Projects/Me & My Work/13. Artifacts/ on disk before the row is created. Without it there is no artifact, only a row naming one, so the call is refused. Read the file and pass its contents; never call this with a fileName alone.' },
           tags: {
             type: 'array',
             items: { type: 'string' },
@@ -948,8 +948,14 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
             let filePath = existingFilePath;
             if (htmlContent) {
               filePath = saveArtifactToDisk(existingId, fileName || (existingFilePath ? existingFilePath.split('/').pop() : undefined), htmlContent);
-            } else if (!filePath) {
-              filePath = linkExistingArtifactFile(fileName);
+            } else if (!filePath || !existsSync(filePath)) {
+              filePath = linkExistingArtifactFile(fileName) ?? filePath;
+            }
+            if (!filePath || !existsSync(filePath)) {
+              throw new Error(
+                `Refusing to update "${title}": it has no content on disk and no htmlContent was given, ` +
+                `so the row would keep naming a file that does not exist. Pass htmlContent and call again.`
+              );
             }
 
             await db.execute({
@@ -964,13 +970,20 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         const id = `artifact-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
         const now = new Date().toISOString();
 
-        let filePath: string | null = null;
-        if (htmlContent) {
-          filePath = saveArtifactToDisk(id, fileName, htmlContent);
-        } else {
-          filePath = linkExistingArtifactFile(fileName);
+        // Disk first, row second. The whole point of pushing to The Ball is
+        // that the artifact is saved; a row with no content is worse than a
+        // failed push, because it looks like it worked and the content is
+        // gone by the time anyone opens it. Four of the five artifacts pushed
+        // in early Dec 2026 landed this way.
+        let filePath: string | null = htmlContent
+          ? saveArtifactToDisk(id, fileName, htmlContent)
+          : linkExistingArtifactFile(fileName);
+        if (!filePath) {
+          throw new Error(
+            `Refusing to save "${title}": no htmlContent was given and no file named ${fileName || '(none)'} exists on disk, ` +
+            `so this artifact would have no content anywhere. Pass htmlContent — the full HTML of the artifact — and call again.`
+          );
         }
-        const orphaned = !!fileName && !filePath;
 
         await db.execute({
           sql: `INSERT INTO saved_artifacts (id, url, title, description, summary, tags, type, domain, topic, file_name, file_path, meta, createdAt, updatedAt) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
@@ -978,8 +991,8 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         });
 
         return text(JSON.stringify({
-          id, action: 'created', title, filePath, notes,
-          ...(orphaned ? { warning: `No htmlContent was given and no file named ${fileName} exists on disk, so this artifact has no content anywhere. Call update_artifact with htmlContent.` } : {}),
+          id, action: 'created', title, filePath,
+          savedBytes: statSync(filePath).size, notes,
         }));
       }
 
@@ -1166,6 +1179,11 @@ function saveArtifactToDisk(id: string, fileName: string | undefined, htmlConten
   const filename = fileName || `${id}.html`;
   const filePath = join(dir, filename);
   writeFileSync(filePath, htmlContent, 'utf8');
+  // Prove it landed. A row pointing at a file that was never written is the
+  // same failure as no row at all, except it looks like a success.
+  if (!existsSync(filePath) || statSync(filePath).size === 0) {
+    throw new Error(`Wrote ${filePath} but it is missing or empty — the artifact was NOT saved.`);
+  }
   return filePath;
 }
 
