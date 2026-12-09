@@ -280,9 +280,17 @@ function App() {
         ) : currentView === "product-knowledge" ? (
           <KnowledgeView />
         ) : currentView === "personal" ? (
+          // Personal is no longer its own place — this opens the Library with
+          // the Work/Personal switch already on Personal. Kept as a route so
+          // anything still pointing here lands somewhere sensible.
           <KnowledgeView domain="personal" />
         ) : currentView === "transcripts" ? (
           <TranscriptsView />
+        // SUNSET (Dec 2026): Talk Tracks and Goals are off the sidebar. The
+        // routes, components and data are all intact — Matthew wants Talk
+        // Tracks back once he has a use for it, and Goals' rows stay in Turso.
+        // Deleting either is a separate decision, not a side effect of tidying
+        // the nav.
         ) : currentView === "talk-tracks" ? (
           <TalkTracksView />
         ) : currentView === "signals" ? (

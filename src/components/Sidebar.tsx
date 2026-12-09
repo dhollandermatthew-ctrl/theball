@@ -1,5 +1,5 @@
 // FILE: src/components/Sidebar.tsx
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import {
   Calendar,
   CalendarClock,
@@ -162,7 +162,7 @@ const SortablePersonRow: React.FC<SortablePersonProps> = ({
         type="button"
         onClick={() => !isEditing && onNavigate()}
         className={cn(
-          "w-full flex items-center gap-2 px-3 py-1.5 text-sm rounded-md transition-colors text-left",
+          "w-full flex items-center gap-2 px-3 py-1 text-[13px] rounded-md transition-colors text-left",
           isActive
             ? "bg-white text-slate-900 shadow-sm border border-slate-200"
             : "text-slate-600 hover:bg-slate-200/50 hover:text-slate-900"
@@ -268,6 +268,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const [editingName, setEditingName] = useState("");
 
   const [showMore, setShowMore] = useState(false);
+  const [showPeople, setShowPeople] = useState<boolean>(() => {
+    try { return localStorage.getItem('sidebarPeopleOpen') === '1'; } catch { return false; }
+  });
+  useEffect(() => {
+    try { localStorage.setItem('sidebarPeopleOpen', showPeople ? '1' : '0'); } catch { /* blocked storage */ }
+  }, [showPeople]);
 
   const [modalOpen, setModalOpen] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<OneOnOnePerson | null>(null);
@@ -442,47 +448,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
     Library
   </button>
 
-  {/* Personal — own headspace, not a section buried under the work artifacts */}
-  <button
-    onClick={() => onNavigate("personal")}
-    className={cn(
-      "w-full flex items-center gap-2 px-3 py-2 text-sm rounded-md transition-colors",
-      currentView === "personal"
-        ? "bg-white text-slate-900 shadow-sm border border-slate-200"
-        : "text-slate-600 hover:bg-slate-200/50 hover:text-slate-900"
-    )}
-  >
-    <Home size={18} className={cn("transition-colors", currentView === "personal" ? "text-emerald-600" : "text-slate-400")} />
-    Personal
-  </button>
 
-  {/* Goals — four of these were sitting in the database with no way in */}
-  <button
-    onClick={() => onNavigate("goals")}
-    className={cn(
-      "w-full flex items-center gap-2 px-3 py-2 text-sm rounded-md transition-colors",
-      currentView === "goals"
-        ? "bg-white text-slate-900 shadow-sm border border-slate-200"
-        : "text-slate-600 hover:bg-slate-200/50 hover:text-slate-900"
-    )}
-  >
-    <Target size={18} className={cn("transition-colors", currentView === "goals" ? "text-rose-600" : "text-slate-400")} />
-    Goals
-  </button>
 
-  {/* Stakeholders — pairs with Talk Tracks, which links to these profiles */}
-  <button
-    onClick={() => onNavigate("stakeholders")}
-    className={cn(
-      "w-full flex items-center gap-2 px-3 py-2 text-sm rounded-md transition-colors",
-      currentView === "stakeholders"
-        ? "bg-white text-slate-900 shadow-sm border border-slate-200"
-        : "text-slate-600 hover:bg-slate-200/50 hover:text-slate-900"
-    )}
-  >
-    <Users2 size={18} className={cn("transition-colors", currentView === "stakeholders" ? "text-indigo-600" : "text-slate-400")} />
-    Stakeholders
-  </button>
 
   {/* Transcripts */}
   <button
@@ -498,19 +465,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
     Transcripts
   </button>
 
-  {/* Talk Tracks */}
-  <button
-    onClick={() => onNavigate("talk-tracks")}
-    className={cn(
-      "w-full flex items-center gap-2 px-3 py-2 text-sm rounded-md transition-colors",
-      currentView === "talk-tracks"
-        ? "bg-white text-slate-900 shadow-sm border border-slate-200"
-        : "text-slate-600 hover:bg-slate-200/50 hover:text-slate-900"
-    )}
-  >
-    <PresentationIcon size={18} className={cn("transition-colors", currentView === "talk-tracks" ? "text-blue-600" : "text-slate-400")} />
-    Talk Tracks
-  </button>
 
   {/* Signals */}
   <button
@@ -535,9 +489,24 @@ export const Sidebar: React.FC<SidebarProps> = ({
     {showMore ? "Less" : "More"}
   </button>
 
-  {/* Collapsible: Blood */}
+  {/* Under More: the things that have not earned a permanent slot. Kept, not
+      deleted — Stakeholders is parked here rather than binned, because Matthew
+      wants to come back to it. */}
   {showMore && (
     <div className="space-y-0.5">
+  {/* Stakeholders — pairs with Talk Tracks, which links to these profiles */}
+      <button
+        onClick={() => onNavigate("stakeholders")}
+        className={cn(
+          "w-full flex items-center gap-2 px-3 py-2 text-sm rounded-md transition-colors",
+          currentView === "stakeholders"
+            ? "bg-white text-slate-900 shadow-sm border border-slate-200"
+            : "text-slate-600 hover:bg-slate-200/50 hover:text-slate-900"
+        )}
+      >
+        <Users2 size={18} className={cn("transition-colors", currentView === "stakeholders" ? "text-indigo-600" : "text-slate-400")} />
+        Stakeholders
+      </button>
       <button
         onClick={() => onNavigate("health")}
         className={cn(
@@ -554,14 +523,24 @@ export const Sidebar: React.FC<SidebarProps> = ({
   )}
 </div>
 
-          {/* Section Title */}
-          <div className="mt-4 px-3 flex items-center justify-between">
-            <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider">
+          {/* One-on-Ones. Collapsible, and collapsed by default: the list was
+              eating every pixel below the nav for a feature in light use, and a
+              sidebar's job is to make the things you DO reach for easy to hit.
+              The count stays visible so nothing is hidden, only folded. */}
+          <div className="mt-3 px-3 flex items-center justify-between">
+            <button
+              onClick={() => setShowPeople((v) => !v)}
+              className="flex items-center gap-1 text-xs font-semibold text-slate-400 uppercase tracking-wider hover:text-slate-600 transition-colors"
+            >
+              {showPeople ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
               One-on-Ones
-            </span>
+              {people.length > 0 && (
+                <span className="text-slate-300 font-normal normal-case">{people.length}</span>
+              )}
+            </button>
 
             <button
-              onClick={() => setIsAdding(true)}
+              onClick={() => { setShowPeople(true); setIsAdding(true); }}
               className="p-1 hover:bg-slate-200 rounded text-slate-400"
             >
               <Plus size={14} />
@@ -569,7 +548,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </div>
 
           {/* Add Person Input */}
-          {isAdding && (
+          {showPeople && isAdding && (
             <form onSubmit={handleAddSubmit} className="px-3 mt-2">
               <input
                 autoFocus
@@ -591,8 +570,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </form>
           )}
 
-          {/* People List */}
-          <div className="flex-1 overflow-y-auto px-2 mt-2 pb-4 space-y-1">
+          {/* People List — max-h rather than flex-1, so the list stops at a
+              readable size instead of stretching to the bottom of the window. */}
+          {showPeople && (
+          <div className="overflow-y-auto px-2 mt-1.5 pb-3 space-y-0.5 max-h-[34vh]">
             <DndContext
               sensors={sensors}
               collisionDetection={closestCenter}
@@ -620,11 +601,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </DndContext>
 
             {people.length === 0 && !isAdding && (
-              <div className="px-4 py-3 text-xs text-slate-400 italic">
+              <div className="px-4 py-2 text-xs text-slate-400 italic">
                 No 1:1s yet. Click + to add.
               </div>
             )}
           </div>
+          )}
+
+          {/* Pushes the zoom bar to the bottom now that the list no longer
+              stretches to fill the column. */}
+          <div className="flex-1" />
 
           {/* Zoom Controls */}
           <div className="p-3 border-t border-slate-200 bg-slate-50">

@@ -24,7 +24,7 @@ import {
   ChevronLeft, ChevronRight, ChevronDown, BookOpen,
   Layers, Send, Loader2, Edit3, ArrowLeft, Mic, Download,
   Terminal, Zap, Copy, Check, Link2, Share2, Pin, PinOff, ClipboardCopy,
-  RefreshCw, ExternalLink, Database, ShieldCheck, HardDrive, Lock,
+  RefreshCw, ExternalLink, Database, ShieldCheck, HardDrive, Lock, Home, Briefcase,
 } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { open as shellOpen } from '@tauri-apps/plugin-shell';
@@ -782,8 +782,11 @@ function ReadingMode({ item, onClose, onEdit, onDelete }: ReadingModeProps) {
 
 // ── main view ─────────────────────────────────────────────────────────────────
 
-// `domain: 'personal'` renders the Personal view: the same library machinery,
-// scoped to personal artifacts only. Commands and documents have no domain, so
+// Personal is not a separate place any more — it is a filter on the Artifacts
+// tab of the Library. It was always the same component with a prop; giving it
+// its own sidebar entry implied a second library, which is not what two
+// artifacts in a Career shelf are. `domain` is now only the STARTING position
+// of that switch. Commands and documents have no domain, so
 // that view shows artifacts alone.
 export const KnowledgeView: React.FC<{ domain?: 'work' | 'personal' }> = ({ domain = 'work' }) => (
   <KnowledgeErrorBoundary><KnowledgeViewInner domain={domain} /></KnowledgeErrorBoundary>
@@ -810,8 +813,12 @@ const KnowledgeViewInner: React.FC<{ domain: 'work' | 'personal' }> = ({ domain 
   const touchArtifactViewed = useAppStore((s) => s.touchArtifactViewed);
   const deleteSavedArtifact = useAppStore((s) => s.deleteSavedArtifact);
 
-  const isPersonal = domain === 'personal';
+  // The switch on the Artifacts tab. Starts where the caller asked, then it is
+  // the user's to move.
+  const [artifactDomain, setArtifactDomain] = useState<'work' | 'personal'>(domain);
+  const isPersonal = artifactDomain === 'personal';
   const workArtifactCount = savedArtifacts.filter((a) => a.domain !== 'personal').length;
+  const personalArtifactCount = savedArtifacts.filter((a) => a.domain === 'personal').length;
 
   // Shelves already in use in THIS domain, busiest first — offered in the modal
   // so filing an artifact is picking an existing shelf, not retyping its name.
@@ -1200,8 +1207,8 @@ const KnowledgeViewInner: React.FC<{ domain: 'work' | 'personal' }> = ({ domain 
         {/* Header */}
         <div className="px-6 pt-6 pb-4 border-b border-slate-100">
           <div className="flex items-center justify-between mb-4">
-            <h1 className="text-2xl font-bold text-slate-800">{isPersonal ? 'Personal' : 'Library'}</h1>
-            <div className={`flex gap-1 bg-slate-100 rounded-lg p-1 ${isPersonal ? 'hidden' : ''}`}>
+            <h1 className="text-2xl font-bold text-slate-800">Library</h1>
+            <div className="flex gap-1 bg-slate-100 rounded-lg p-1">
               <button
                 onClick={() => setActiveTab('documents')}
                 className={`px-4 py-1.5 rounded-md text-sm font-medium transition-colors ${
@@ -1224,8 +1231,7 @@ const KnowledgeViewInner: React.FC<{ domain: 'work' | 'personal' }> = ({ domain 
                   activeTab === 'created' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'
                 }`}
               >
-                {/* Count the work ones only — personal lives in its own view */}
-                Artifacts{workArtifactCount > 0 ? ` (${workArtifactCount})` : ''}
+                Artifacts{savedArtifacts.length > 0 ? ` (${savedArtifacts.length})` : ''}
               </button>
             </div>
           </div>
@@ -1334,9 +1340,32 @@ const KnowledgeViewInner: React.FC<{ domain: 'work' | 'personal' }> = ({ domain 
         {/* Content area */}
         <div className="flex-1 overflow-y-auto p-6">
           {activeTab === 'created' ? (
+            <>
+            {/* Work / Personal. Two artifacts in Career do not warrant a second
+                place to look; they warrant a filter in the one place you look. */}
+            <div className="inline-flex rounded-lg border border-slate-200 p-0.5 bg-slate-50 mb-5">
+              {([['work', 'Work', workArtifactCount], ['personal', 'Personal', personalArtifactCount]] as const).map(
+                ([key, label, count]) => (
+                  <button
+                    key={key}
+                    onClick={() => setArtifactDomain(key)}
+                    className={cn(
+                      'px-3.5 py-1.5 rounded-md text-[12px] font-semibold transition-colors inline-flex items-center gap-1.5',
+                      artifactDomain === key ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-800'
+                    )}
+                  >
+                    {key === 'personal' ? <Home size={12} /> : <Briefcase size={12} />}
+                    {label}
+                    <span className={cn('text-[11px] font-normal', artifactDomain === key ? 'text-slate-400' : 'text-slate-400')}>
+                      {count}
+                    </span>
+                  </button>
+                )
+              )}
+            </div>
             <ArtifactsPanel
               artifacts={savedArtifacts}
-              domain={domain}
+              domain={artifactDomain}
               onAdd={() => { setEditingArtifact(null); setShowAddArtifactModal(true); }}
               onEdit={(a) => { setEditingArtifact(a); setShowAddArtifactModal(true); }}
               onDelete={(id) => deleteSavedArtifact(id)}
@@ -1344,6 +1373,7 @@ const KnowledgeViewInner: React.FC<{ domain: 'work' | 'personal' }> = ({ domain 
               onView={(id) => touchArtifactViewed(id)}
               onUpdate={(id, updates) => updateSavedArtifact(id, updates)}
             />
+            </>
           ) : activeTab === 'commands' ? (
             <CommandsPanel
               commands={knowledgeCommands}
@@ -1519,7 +1549,7 @@ const KnowledgeViewInner: React.FC<{ domain: 'work' | 'personal' }> = ({ domain 
         <ArtifactModal
           initial={editingArtifact}
           knownTopics={knownTopics}
-          defaultDomain={isPersonal ? 'personal' : 'work'}
+          defaultDomain={artifactDomain}
           onSave={(data) => {
             if (editingArtifact) {
               updateSavedArtifact(editingArtifact.id, data);
