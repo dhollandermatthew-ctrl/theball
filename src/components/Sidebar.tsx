@@ -267,7 +267,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState("");
 
-  const [showMore, setShowMore] = useState(false);
   const [showPeople, setShowPeople] = useState<boolean>(() => {
     try { return localStorage.getItem('sidebarPeopleOpen') === '1'; } catch { return false; }
   });
@@ -480,47 +479,38 @@ export const Sidebar: React.FC<SidebarProps> = ({
     Signals
   </button>
 
-  {/* More toggle */}
+  {/* Blood — above Stakeholders because it is used and Stakeholders is not.
+      There is no More/Less here any more: once Personal, Goals and Talk Tracks
+      left, the whole nav was six items, and a disclosure toggle that hides two
+      of them costs a click to reach something you use daily while saving a few
+      pixels in a column that has room. A toggle earns its place when what it
+      hides is genuinely rare; this one was hiding Blood. */}
   <button
-    onClick={() => setShowMore((v) => !v)}
-    className="w-full flex items-center gap-2 px-3 py-1.5 text-xs rounded-md text-slate-400 hover:text-slate-600 hover:bg-slate-200/50 transition-colors"
+    onClick={() => onNavigate("health")}
+    className={cn(
+      "w-full flex items-center gap-2 px-3 py-2 text-sm rounded-md transition-colors",
+      currentView === "health"
+        ? "bg-white text-slate-900 shadow-sm border border-slate-200"
+        : "text-slate-600 hover:bg-slate-200/50 hover:text-slate-900"
+    )}
   >
-    {showMore ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-    {showMore ? "Less" : "More"}
+    <Heart size={18} className={cn("transition-colors", currentView === "health" ? "text-rose-500" : "text-slate-400")} />
+    Blood
   </button>
 
-  {/* Under More: the things that have not earned a permanent slot. Kept, not
-      deleted — Stakeholders is parked here rather than binned, because Matthew
-      wants to come back to it. */}
-  {showMore && (
-    <div className="space-y-0.5">
-  {/* Stakeholders — pairs with Talk Tracks, which links to these profiles */}
-      <button
-        onClick={() => onNavigate("stakeholders")}
-        className={cn(
-          "w-full flex items-center gap-2 px-3 py-2 text-sm rounded-md transition-colors",
-          currentView === "stakeholders"
-            ? "bg-white text-slate-900 shadow-sm border border-slate-200"
-            : "text-slate-600 hover:bg-slate-200/50 hover:text-slate-900"
-        )}
-      >
-        <Users2 size={18} className={cn("transition-colors", currentView === "stakeholders" ? "text-indigo-600" : "text-slate-400")} />
-        Stakeholders
-      </button>
-      <button
-        onClick={() => onNavigate("health")}
-        className={cn(
-          "w-full flex items-center gap-2 px-3 py-2 text-sm rounded-md transition-colors",
-          currentView === "health"
-            ? "bg-white text-slate-900 shadow-sm border border-slate-200"
-            : "text-slate-600 hover:bg-slate-200/50 hover:text-slate-900"
-        )}
-      >
-        <Heart size={18} className={cn("transition-colors", currentView === "health" ? "text-rose-500" : "text-slate-400")} />
-        Blood
-      </button>
-    </div>
-  )}
+  {/* Stakeholders — kept, not binned: Matthew wants to come back to it. */}
+  <button
+    onClick={() => onNavigate("stakeholders")}
+    className={cn(
+      "w-full flex items-center gap-2 px-3 py-2 text-sm rounded-md transition-colors",
+      currentView === "stakeholders"
+        ? "bg-white text-slate-900 shadow-sm border border-slate-200"
+        : "text-slate-600 hover:bg-slate-200/50 hover:text-slate-900"
+    )}
+  >
+    <Users2 size={18} className={cn("transition-colors", currentView === "stakeholders" ? "text-indigo-600" : "text-slate-400")} />
+    Stakeholders
+  </button>
 </div>
 
           {/* One-on-Ones. Collapsible, and collapsed by default: the list was
