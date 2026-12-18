@@ -115,7 +115,13 @@ export function loadFromLocalStorage(): OfflineData | null {
 // ==================== SYNC QUEUE PERSISTENCE ====================
 
 export interface QueuedChange {
-  id: string; // Unique ID for deduplication
+  // The DEDUPLICATION key — `${table}-${type}-${id}`. Every update to one
+  // record shares it, which is the point: updates merge. It is NOT unique per
+  // queued item, so it must never be used to identify WHICH item to remove.
+  id: string;
+  // The instance key: unique to this queued item, for exactly that. See the
+  // removal in sync.ts's flush.
+  seq: number;
   timestamp: number;
   change: any; // The actual Change object
   retryCount: number;
@@ -135,7 +141,10 @@ export function loadQueueFromLocalStorage(): QueuedChange[] {
     const stored = localStorage.getItem(STORAGE_KEYS.SYNC_QUEUE);
     if (!stored) return [];
     
-    const queue = JSON.parse(stored) as QueuedChange[];
+    const queue = (JSON.parse(stored) as QueuedChange[])
+      // A queue persisted before `seq` existed has none; give every item one so
+      // flush can still identify items individually.
+      .map((q, i) => (typeof q.seq === 'number' ? q : { ...q, seq: Date.now() + i }));
     console.log(`[Offline] Loaded ${queue.length} items from sync queue`);
     return queue;
   } catch (error) {

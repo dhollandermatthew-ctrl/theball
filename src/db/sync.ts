@@ -86,6 +86,9 @@ type Change =
 // ==================== PERSISTENT SYNC QUEUE ====================
 
 let queue: QueuedChange[] = [];
+// Monotonic, so every queued item is individually identifiable even when many
+// share a dedup key.
+let seqCounter = 0;
 let flushing = false;
 let flushRetryTimeout: NodeJS.Timeout | null = null;
 
@@ -153,6 +156,7 @@ export function enqueue(change: Change) {
   markTouched(change);
   const queuedChange: QueuedChange = {
     id: generateChangeId(change),
+    seq: ++seqCounter,
     timestamp: Date.now(),
     change,
     retryCount: 0,
@@ -209,16 +213,27 @@ async function flush() {
       
       try {
         await apply(queuedChange.change);
-        
-        // Success: remove from queue
-        queue = queue.filter(q => q.id !== queuedChange.id);
+
+        // Remove THIS item, by its instance key — never by `id`, which is the
+        // dedup key and is shared by every update to the same record.
+        //
+        // This await is a window. A change made while it is open enqueues,
+        // merges with any pending item and lands in the queue under the SAME
+        // id. Filtering by id here deleted that new change too: it never
+        // reached Turso and was never retried, while the UI showed it applied
+        // because the store had already updated optimistically. Up to 15s
+        // later `getRecentlyTouchedIds` stopped protecting the record, a
+        // background refresh pulled Turso's older row, and the card snapped
+        // back — a star vanishing into Then, over and over, with nothing in
+        // the log to say so.
+        queue = queue.filter(q => q.seq !== queuedChange.seq);
         console.log(`[Sync] Successfully synced ${queuedChange.change.table} ${queuedChange.change.type}`);
         
       } catch (error) {
         console.error(`[Sync] Failed to sync ${queuedChange.change.table}:`, error);
         
         // Increment retry count
-        const queueIndex = queue.findIndex(q => q.id === queuedChange.id);
+        const queueIndex = queue.findIndex(q => q.seq === queuedChange.seq);
         if (queueIndex !== -1) {
           queue[queueIndex].retryCount++;
           

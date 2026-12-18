@@ -388,11 +388,33 @@ export const defaultState: Pick<
             const task = state.tasks.find(t => t.id === id);
             if (!task) return;
 
-            // If task was starred and is being moved to a different day, unstar it
+            // If task was starred and is being moved to a different day, unstar it.
+            //
+            // This is done INLINE, on this producer's own draft. It used to call
+            // get().unstarTask(id) — a nested set() inside a running producer.
+            // The inner producer's changes landed on a draft this one then threw
+            // away (`merged` was built from the stale pre-unstar `task`), while
+            // the writes it enqueued still went to Turso. Memory and Turso
+            // disagreed, and the next refresh made cards jump.
             let finalUpdates = updates;
             if (task.starredDate && updates.date && updates.date !== task.date) {
-              // Unstar this task first (this shifts other ranks)
-              get().unstarTask(id);
+              const freedDate = task.starredDate;
+              const freedRank = task.starredRank || 0;
+
+              if (freedRank > 0) {
+                state.tasks.forEach((t) => {
+                  if (t.id !== id && t.starredDate === freedDate && t.starredRank && t.starredRank > freedRank) {
+                    t.starredRank -= 1;
+                    enqueue({
+                      type: "update",
+                      table: "tasks",
+                      id: t.id,
+                      // Date travels WITH rank, always. See unstarTask.
+                      data: { starredDate: t.starredDate, starredRank: t.starredRank },
+                    });
+                  }
+                });
+              }
 
               // Explicitly clear starred fields in updates
               finalUpdates = {
@@ -542,12 +564,17 @@ export const defaultState: Pick<
               if (t.starredDate === date && t.starredRank && t.starredRank > removedRank) {
                 const newRank = t.starredRank - 1;
                 t.starredRank = newRank;
-                
+
                 enqueue({
                   type: "update",
                   table: "tasks",
                   id: t.id,
-                  data: { starredRank: newRank },
+                  // starredDate travels WITH starredRank, always. Queued updates
+                  // merge field by field, so a lone { starredRank } can merge
+                  // with a separate { starredDate: null } and write a rank with
+                  // no date — a task that is starred according to one column and
+                  // not the other, which renders in Then wearing a rank badge.
+                  data: { starredDate: t.starredDate, starredRank: newRank },
                 });
               }
             });
@@ -577,7 +604,8 @@ export const defaultState: Pick<
                 type: "update",
                 table: "tasks",
                 id: taskId,
-                data: { starredRank: newRank },
+                // Date travels with rank — see unstarTask.
+                data: { starredDate: date, starredRank: newRank },
               });
             }
           });
