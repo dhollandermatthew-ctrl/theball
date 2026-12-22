@@ -283,6 +283,35 @@ held by *completed* tasks, since demoting those would rewrite the day.
 
 ---
 
+## Talk Tracks
+
+A talk track is a list of **beats**. A beat is one moment in the talk — "02 —
+The choice" — and its lines are what you actually say, in two levels: a point
+and its sub-points. Deeper indentation flattens to level 1 on paste.
+
+The artifact, deck or page is an **attachment on the track**, never the owner.
+One talk runs over a deck and a doc; one artifact gets talked to three ways for
+three audiences. So `links[]` hangs off the track, and the artifact knows
+nothing about it. A link is either an `artifactId` (opens that artifact's reader
+in the Artifacts tab) or a `url` (opens externally).
+
+Lives in **Library**, as a tab beside Artifacts — the two sit together because a
+track attaches the artifact it runs over. The `talk-tracks` route still resolves
+to Library so old pointers land somewhere real.
+
+Pasting is the main way content arrives (out of a note, a doc, an artifact), so
+`handlePaste` splits on the newline, reads the indent and strips list markers
+and outline numbering. Without it a pasted outline lands as one line with
+newlines buried inside it — looks right, behaves like nothing.
+
+**The Nov 2026 version led with audience/goal/keyMessages and put the beats
+last. It was opened twice and never filled in.** Those columns are still in
+Turso (NOT NULL with defaults) and the fields still parse so no row is lost, but
+nothing writes or shows them. The beats are the product; the rest was a form
+standing in front of them. Don't reintroduce it.
+
+---
+
 ## Things to Be Careful About
 
 **Single-user app — no auth.** There is intentionally no login, no user ID, no row-level security. Do not add multi-user abstractions.

@@ -8,7 +8,7 @@ import { createClient } from '@libsql/client';
 import { config } from 'dotenv';
 import { resolve, dirname, join } from 'path';
 import { fileURLToPath } from 'url';
-import { writeFileSync, mkdirSync, existsSync, statSync } from 'fs';
+import { writeFileSync, mkdirSync, existsSync, statSync, readFileSync } from 'fs';
 
 // Load .env from the project root (one level up from mcp-server/)
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -309,7 +309,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
     {
       name: 'search_artifacts',
       description:
-        "Search Matthew's saved artifacts by title, description, tags, or text content. Returns id, title, description, tags, url, fileName, meta, and createdAt — but NOT the full HTML (call get_artifact for that).",
+        "Search Matthew's saved artifacts by title, description, tags, or text content. Returns id, title, description, tags, url, fileName, meta, and createdAt — but never the content itself. To read what an artifact says, call read_artifact. To edit one and write it back, call get_artifact.",
       inputSchema: {
         type: 'object',
         properties: {
@@ -329,14 +329,37 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
       },
     },
     {
-      name: 'get_artifact',
+      name: 'read_artifact',
       description:
-        "Fetch a single saved artifact by id or url (the claude.ai link). Returns metadata and URL — content is kept in Claude, not stored locally.",
+        "READ a saved artifact — its content as readable prose, with the HTML stripped out. This is the one to use when you want to understand what an artifact says, answer a question from it, or make a decision based on it. " +
+        "Far cheaper than the source: a long artifact is typically 50x smaller as text than as HTML. " +
+        "Use get_artifact instead when you intend to EDIT the artifact and write it back. " +
+        "Long artifacts come back in chunks of maxChars (default 40000) with nextOffset to continue; totalChars states the full size up front.",
       inputSchema: {
         type: 'object',
         properties: {
           id: { type: 'string', description: 'Artifact id' },
           url: { type: 'string', description: 'claude.ai artifact URL (used if id not provided)' },
+          offset: { type: 'number', description: 'Character offset, for paging a long artifact. Default 0.' },
+          maxChars: { type: 'number', description: 'Max characters to return in this call. Default 40000.' },
+        },
+      },
+    },
+    {
+      name: 'get_artifact',
+      description:
+        "GET a saved artifact for EDITING — its metadata plus the exact HTML source, which you change and send back through update_artifact's htmlContent. " +
+        "Use read_artifact instead when you only want to understand what it says: this returns raw markup, which is large and mostly styling. " +
+        "Long artifacts come back in chunks of maxChars (default 40000) with nextOffset to continue — page through and reassemble before editing, because update_artifact replaces the whole file. " +
+        "Pass metadataOnly=true for just the title, tags, topic and path without any content.",
+      inputSchema: {
+        type: 'object',
+        properties: {
+          id: { type: 'string', description: 'Artifact id' },
+          url: { type: 'string', description: 'claude.ai artifact URL (used if id not provided)' },
+          metadataOnly: { type: 'boolean', description: 'Skip the content and return only the record. Default false.' },
+          offset: { type: 'number', description: 'Character offset into the HTML, for paging. Default 0.' },
+          maxChars: { type: 'number', description: 'Max characters of HTML to return in this call. Default 40000.' },
         },
       },
     },
@@ -895,9 +918,16 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         return text(JSON.stringify(results, null, 2));
       }
 
-      // ── get_artifact ─────────────────────────
+      // ── read_artifact / get_artifact ─────────────────────────
+      // One lookup, two jobs. read_artifact gives prose to reason over;
+      // get_artifact gives the exact source to edit and push back. They share
+      // a body so the two can never disagree about where content lives or how
+      // a long artifact is paged — the drift that would cause is silent.
+      case 'read_artifact':
       case 'get_artifact': {
-        const { id, url } = args as any;
+        const forEditing = name === 'get_artifact';
+        const { id, url, offset = 0, maxChars = 40000, metadataOnly = false } = args as any;
+        const content = forEditing ? (metadataOnly ? 'none' : 'html') : 'text';
         if (!id && !url) return { content: [{ type: 'text', text: 'Provide id or url' }], isError: true };
 
         const row = await db.execute({
@@ -910,17 +940,52 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         if (!row.rows.length) return text('Artifact not found');
         const r = row.rows[0] as any;
 
-        return text(JSON.stringify({
+        const out: Record<string, unknown> = {
           id: r.id,
           url: r.url,
           title: r.title,
           description: r.description,
           tags: r.tags ? JSON.parse(r.tags) : [],
           fileName: r.file_name,
+          filePath: r.file_path ?? null,
           meta: r.meta ? JSON.parse(r.meta) : undefined,
           createdAt: r.createdAt,
           updatedAt: r.updatedAt,
-        }, null, 2));
+        };
+
+        if (content === 'text' || content === 'html') {
+          const found = readArtifactContent(r);
+          if (!found) {
+            // Say which of the two it is. "No content" sends you looking in the
+            // database; a row pointing at a file that is gone is a different
+            // problem with a different fix.
+            out.content = null;
+            out.contentError = r.file_path
+              ? `No readable content: file_path is set but the file is missing (${r.file_path}), and no copy is stored in the database.`
+              : 'No readable content: this artifact has no file on disk and no copy in the database.';
+          } else {
+            const full = content === 'text' ? htmlToText(found.html) : found.html;
+            const start = Math.max(0, Number(offset) || 0);
+            const limit = Math.max(1, Number(maxChars) || 40000);
+            const slice = full.slice(start, start + limit);
+            out.contentFormat = content;
+            out.contentSource = found.source;
+            out.totalChars = full.length;
+            out.offset = start;
+            out.nextOffset = start + slice.length < full.length ? start + slice.length : null;
+            out.content = slice;
+            // Editing means sending back the WHOLE file: update_artifact
+            // overwrites it, so pushing back a paged slice would truncate the
+            // artifact to whatever happened to fit in one call.
+            if (content === 'html' && out.nextOffset !== null) {
+              out.editWarning =
+                'This is a partial slice. Page through with nextOffset and reassemble before editing — ' +
+                'update_artifact replaces the whole file, so sending this slice back would delete the rest.';
+            }
+          }
+        }
+
+        return text(JSON.stringify(out, null, 2));
       }
 
       // ── create_artifact ─────────────────────────
@@ -1185,6 +1250,53 @@ function saveArtifactToDisk(id: string, fileName: string | undefined, htmlConten
     throw new Error(`Wrote ${filePath} but it is missing or empty — the artifact was NOT saved.`);
   }
   return filePath;
+}
+
+// An artifact's content lives in one of two places and the caller should not
+// have to know which: on disk at file_path (how work artifacts are stored), or
+// in html_content (older rows, and the personal ones that keep a copy in the
+// database). Disk wins when both exist, because that is the copy the app writes
+// and the one update_artifact replaces.
+function readArtifactContent(row: any): { html: string; source: 'disk' | 'database' } | null {
+  const filePath: string | undefined = row.file_path || undefined;
+  if (filePath && existsSync(filePath)) {
+    try {
+      return { html: readFileSync(filePath, 'utf8'), source: 'disk' };
+    } catch {
+      // Fall through to the database copy rather than failing the whole read.
+    }
+  }
+  if (row.html_content) return { html: row.html_content, source: 'database' };
+  return null;
+}
+
+// Readable text for an agent that wants to UNDERSTAND the artifact rather than
+// edit it. Script and style blocks go first — in these pages they are layout
+// and animation, never prose — then tags, then entities. Returning markup to a
+// reasoning caller spends most of the tokens on class names.
+function htmlToText(html: string): string {
+  return html
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<!--[\s\S]*?-->/g, ' ')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(p|div|section|h[1-6]|li|tr|table)>/gi, '\n')
+    .replace(/<[^>]+>/g, ' ')
+    // Entities, numeric first so &#8212; and &mdash; both come out as the dash
+    // itself. These pages are full of them, and a stray "&mdash;" in the middle
+    // of a sentence is the kind of thing a reader quietly reasons about.
+    .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCodePoint(parseInt(n, 16)))
+    .replace(/&(nbsp|amp|lt|gt|quot|apos|mdash|ndash|hellip|rsquo|lsquo|rdquo|ldquo|times|middot|bull|deg|pound|euro|copy|trade|reg);/g,
+      (_, e) => (({
+        nbsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"', apos: "'",
+        mdash: '—', ndash: '–', hellip: '…', rsquo: '’', lsquo: '‘',
+        rdquo: '”', ldquo: '“', times: '×', middot: '·', bull: '•',
+        deg: '°', pound: '£', euro: '€', copy: '©', trade: '™', reg: '®',
+      } as Record<string, string>)[e] ?? ' '))
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\n\s*\n\s*\n+/g, '\n\n')
+    .trim();
 }
 
 function text(t: string) {

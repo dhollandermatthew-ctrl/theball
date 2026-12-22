@@ -24,7 +24,7 @@ import {
   ChevronLeft, ChevronRight, ChevronDown, BookOpen,
   Layers, Send, Loader2, Edit3, ArrowLeft, Mic, Download,
   Terminal, Zap, Copy, Check, Link2, Share2, Pin, PinOff, ClipboardCopy,
-  RefreshCw, ExternalLink, Database, ShieldCheck, HardDrive, Lock, Home, Briefcase,
+  RefreshCw, ExternalLink, Database, ShieldCheck, HardDrive, Lock, Star,
 } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { open as shellOpen } from '@tauri-apps/plugin-shell';
@@ -41,6 +41,7 @@ import { askKnowledgeBase, KnowledgeAnswer } from '@/domain/ai/knowledgeAsk';
 import { WysiwygEditor } from './WysiwygEditor';
 import MDEditor from '@uiw/react-md-editor';
 import { sharpenPlaybook } from '@/domain/ai/sharpenPlaybook';
+import TalkTracksView from './TalkTracksView';
 
 // ── helpers ──────────────────────────────────────────────────────────────────
 
@@ -811,30 +812,32 @@ const KnowledgeViewInner: React.FC<{ domain: 'work' | 'personal' }> = ({ domain 
   const addSavedArtifact = useAppStore((s) => s.addSavedArtifact);
   const updateSavedArtifact = useAppStore((s) => s.updateSavedArtifact);
   const touchArtifactViewed = useAppStore((s) => s.touchArtifactViewed);
+  const talkTracks = useAppStore((s) => s.talkTracks);
+  // Set when a talk track's attached artifact is clicked, so the Artifacts tab
+  // opens straight into that artifact's reader instead of its list.
+  const [openArtifactId, setOpenArtifactId] = useState<string | null>(null);
   const deleteSavedArtifact = useAppStore((s) => s.deleteSavedArtifact);
 
-  // The switch on the Artifacts tab. Starts where the caller asked, then it is
-  // the user's to move.
-  const [artifactDomain, setArtifactDomain] = useState<'work' | 'personal'>(domain);
-  const isPersonal = artifactDomain === 'personal';
-  const workArtifactCount = savedArtifacts.filter((a) => a.domain !== 'personal').length;
-  const personalArtifactCount = savedArtifacts.filter((a) => a.domain === 'personal').length;
+  // There is one library. Work and personal used to be two views behind a
+  // switch, which meant every artifact had a second place it could be hiding
+  // and no way to tell which without clicking. `domain` still decides where an
+  // artifact's CONTENT lives (see domainKeepsContentInDb) — it just no longer
+  // decides whether you can see the thing at all.
 
-  // Shelves already in use in THIS domain, busiest first — offered in the modal
-  // so filing an artifact is picking an existing shelf, not retyping its name.
+  // Shelves already in use, busiest first — offered in the modal so filing an
+  // artifact is picking an existing shelf, not retyping its name.
   const knownTopics = useMemo(() => {
     const counts = new Map<string, number>();
     for (const a of savedArtifacts) {
-      if ((a.domain === 'personal') !== isPersonal) continue;
       const t = (a.topic || '').trim();
       if (t) counts.set(t, (counts.get(t) ?? 0) + 1);
     }
     return [...counts.entries()]
       .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
       .map(([t]) => t);
-  }, [savedArtifacts, isPersonal]);
-  const [activeTab, setActiveTab] = useState<'documents' | 'commands' | 'created'>(
-    isPersonal ? 'created' : 'commands',
+  }, [savedArtifacts]);
+  const [activeTab, setActiveTab] = useState<'documents' | 'commands' | 'created' | 'tracks'>(
+    domain === 'personal' ? 'created' : 'commands',
   );
   const [showAddArtifactModal, setShowAddArtifactModal] = useState(false);
   const [editingArtifact, setEditingArtifact] = useState<SavedArtifact | null>(null);
@@ -1233,6 +1236,14 @@ const KnowledgeViewInner: React.FC<{ domain: 'work' | 'personal' }> = ({ domain 
               >
                 Artifacts{savedArtifacts.length > 0 ? ` (${savedArtifacts.length})` : ''}
               </button>
+              <button
+                onClick={() => setActiveTab('tracks')}
+                className={`px-4 py-1.5 rounded-md text-sm font-medium transition-colors ${
+                  activeTab === 'tracks' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'
+                }`}
+              >
+                Talk Tracks{talkTracks.length > 0 ? ` (${talkTracks.length})` : ''}
+              </button>
             </div>
           </div>
 
@@ -1338,34 +1349,22 @@ const KnowledgeViewInner: React.FC<{ domain: 'work' | 'personal' }> = ({ domain 
         </div>
 
         {/* Content area */}
+        {activeTab === 'tracks' ? (
+          <TalkTracksView
+            onOpenArtifact={(id) => {
+              setActiveTab('created');
+              touchArtifactViewed(id);
+              setOpenArtifactId(id);
+            }}
+          />
+        ) : (
         <div className="flex-1 overflow-y-auto p-6">
           {activeTab === 'created' ? (
             <>
-            {/* Work / Personal. Two artifacts in Career do not warrant a second
-                place to look; they warrant a filter in the one place you look. */}
-            <div className="inline-flex rounded-lg border border-slate-200 p-0.5 bg-slate-50 mb-5">
-              {([['work', 'Work', workArtifactCount], ['personal', 'Personal', personalArtifactCount]] as const).map(
-                ([key, label, count]) => (
-                  <button
-                    key={key}
-                    onClick={() => setArtifactDomain(key)}
-                    className={cn(
-                      'px-3.5 py-1.5 rounded-md text-[12px] font-semibold transition-colors inline-flex items-center gap-1.5',
-                      artifactDomain === key ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-800'
-                    )}
-                  >
-                    {key === 'personal' ? <Home size={12} /> : <Briefcase size={12} />}
-                    {label}
-                    <span className={cn('text-[11px] font-normal', artifactDomain === key ? 'text-slate-400' : 'text-slate-400')}>
-                      {count}
-                    </span>
-                  </button>
-                )
-              )}
-            </div>
             <ArtifactsPanel
               artifacts={savedArtifacts}
-              domain={artifactDomain}
+              openArtifactId={openArtifactId}
+              onOpened={() => setOpenArtifactId(null)}
               onAdd={() => { setEditingArtifact(null); setShowAddArtifactModal(true); }}
               onEdit={(a) => { setEditingArtifact(a); setShowAddArtifactModal(true); }}
               onDelete={(id) => deleteSavedArtifact(id)}
@@ -1435,6 +1434,7 @@ const KnowledgeViewInner: React.FC<{ domain: 'work' | 'personal' }> = ({ domain 
             </div>
           )}
         </div>
+        )}
       </div>
 
       {/* Document editor (full-screen markdown) */}
@@ -1549,7 +1549,7 @@ const KnowledgeViewInner: React.FC<{ domain: 'work' | 'personal' }> = ({ domain 
         <ArtifactModal
           initial={editingArtifact}
           knownTopics={knownTopics}
-          defaultDomain={artifactDomain}
+          defaultDomain={domain}
           onSave={(data) => {
             if (editingArtifact) {
               updateSavedArtifact(editingArtifact.id, data);
@@ -2748,6 +2748,8 @@ const ArtifactTableRow = ({
 }: {
   artifact: SavedArtifact; selected: boolean; flashing: boolean; onSelect: () => void;
 }) => {
+  const toggleArtifactStar = useAppStore((s) => s.toggleArtifactStar);
+  const starred = !!artifact.starredAt;
   const typeInfo = resolveType(artifact);
   const shelf = (artifact.topic || '').trim() || UNFILED;
   const opened = artifact.lastViewedAt;
@@ -2763,6 +2765,21 @@ const ArtifactTableRow = ({
     >
       <td className="px-2.5 min-w-0">
         <div className="flex items-center gap-2 min-w-0">
+          {/* The star sits in the row, not behind a menu: marking something as
+              one of the few that matter has to cost one click or it never gets
+              done. stopPropagation because the row click opens the reader. */}
+          <button
+            onClick={(e) => { e.stopPropagation(); toggleArtifactStar(artifact.id); }}
+            title={starred ? 'Remove from Starred' : 'Add to Starred'}
+            aria-label={starred ? 'Remove from Starred' : 'Add to Starred'}
+            aria-pressed={starred}
+            className={cn(
+              'shrink-0 p-0.5 rounded transition-colors',
+              starred ? 'text-amber-400 hover:text-amber-500' : 'text-slate-300 hover:text-amber-400',
+            )}
+          >
+            <Star size={13} className={cn(starred && 'fill-amber-400')} />
+          </button>
           <span className={cn('w-1.5 h-1.5 rounded-full shrink-0', typeInfo.dot)} />
           <span className="font-semibold text-[13.5px] text-slate-900 truncate">{artifact.title}</span>
         </div>
@@ -3036,24 +3053,25 @@ function cardLine(artifact: SavedArtifact): string | undefined {
 
 function ArtifactsPanel({
   artifacts,
-  domain = 'work',
   onAdd,
   onEdit,
   onDelete,
   onReplace,
   onView,
   onUpdate,
+  openArtifactId,
+  onOpened,
 }: {
   artifacts: SavedArtifact[];
-  // Work and personal are separate headspaces, so each gets its own view
-  // rather than one list where personal sits under thirteen work rows.
-  domain?: 'work' | 'personal';
   onAdd: () => void;
   onEdit: (a: SavedArtifact) => void;
   onDelete: (id: string) => void;
   onReplace: (artifact: SavedArtifact) => void;
   onView: (id: string) => void;
   onUpdate: (id: string, updates: Partial<SavedArtifact>) => void;
+  /** Open straight into this artifact's reader — set by a talk track's link. */
+  openArtifactId?: string | null;
+  onOpened?: () => void;
 }) {
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -3061,6 +3079,15 @@ function ArtifactsPanel({
   const [flashId, setFlashId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [viewingArtifact, setViewingArtifact] = useState<SavedArtifact | null>(null);
+
+  // Deep link in from a talk track. Cleared immediately so closing the reader
+  // doesn't bounce straight back into it.
+  useEffect(() => {
+    if (!openArtifactId) return;
+    const target = artifacts.find((a) => a.id === openArtifactId);
+    if (target) setViewingArtifact(target);
+    onOpened?.();
+  }, [openArtifactId, artifacts, onOpened]);
 
   // The table's own controls. Sorting defaults to most-recently-opened because
   // that is the question you ask most; everything else is a click away.
@@ -3412,15 +3439,13 @@ function ArtifactsPanel({
     });
   };
 
-  // Collect all unique tags across all artifacts for filter chips
-  // Everything below works within this view's domain, tag chips included —
-  // offering a work tag in the personal view would filter to nothing.
-  const inDomain = artifacts.filter((a) => (a.domain === 'personal' ? 'personal' : 'work') === domain);
-  const allTags = Array.from(new Set(inDomain.flatMap((a) => a.tags))).sort();
+  // Collect all unique tags across all artifacts for filter chips. One library,
+  // so every tag is on offer — there is no second view a tag could belong to.
+  const allTags = Array.from(new Set(artifacts.flatMap((a) => a.tags))).sort();
 
   // Keyword + tag filter
   const q = searchQuery.toLowerCase().trim();
-  const filtered = inDomain.filter((a) => {
+  const filtered = artifacts.filter((a) => {
     if (activeTagFilter && !a.tags.includes(activeTagFilter)) return false;
     if (!q) return true;
     const hay = [a.title, a.description, a.tags.join(' '), a.fileName || '', a.meta?.topic || ''].join(' ').toLowerCase();
@@ -3452,7 +3477,16 @@ function ArtifactsPanel({
     return (x < y ? -1 : x > y ? 1 : 0) * sortDir;
   });
 
-  const selected = sorted.find((a) => a.id === selectedId) ?? null;
+  // Starred rides above every shelf and above whatever column you sorted by.
+  // That is the whole point of a star: these are not the ones you find by
+  // sorting, they are the ones you keep coming back to, so they sit at the top
+  // regardless. Most recently starred first within the group.
+  const starred = sorted
+    .filter((a) => a.starredAt)
+    .sort((a, b) => new Date(b.starredAt!).getTime() - new Date(a.starredAt!).getTime());
+  const rows = [...starred, ...sorted.filter((a) => !a.starredAt)];
+
+  const selected = rows.find((a) => a.id === selectedId) ?? null;
 
   // Shelve by topic — what the artifact is ABOUT. You go looking for "the
   // Meridian one", never "the handoff one", so subject is the shelf and type
@@ -3505,16 +3539,16 @@ function ArtifactsPanel({
           over an average of two rows each — A's grouping without A's vertical
           cost. "Needs summary" and "Never opened" are library hygiene made
           clickable; both were invisible before. */}
-      {inDomain.length > 0 && (
+      {artifacts.length > 0 && (
         <div className="flex items-center gap-1.5 flex-wrap">
-          <Chip label={`All ${inDomain.length}`} on={!topicFilter && !neverOnly && !noSummaryOnly}
+          <Chip label={`All ${artifacts.length}`} on={!topicFilter && !neverOnly && !noSummaryOnly}
             onClick={() => pickChip({})} />
-          {inDomain.some((a) => !a.lastViewedAt) && (
-            <Chip label="Never opened" count={inDomain.filter((a) => !a.lastViewedAt).length}
+          {artifacts.some((a) => !a.lastViewedAt) && (
+            <Chip label="Never opened" count={artifacts.filter((a) => !a.lastViewedAt).length}
               on={neverOnly} onClick={() => pickChip({ never: !neverOnly })} />
           )}
-          {inDomain.some((a) => !a.summary) && (
-            <Chip label="Needs summary" count={inDomain.filter((a) => !a.summary).length}
+          {artifacts.some((a) => !a.summary) && (
+            <Chip label="Needs summary" count={artifacts.filter((a) => !a.summary).length}
               on={noSummaryOnly} onClick={() => pickChip({ noSummary: !noSummaryOnly })} />
           )}
           <span className="w-px h-4 bg-slate-200 mx-1" />
@@ -3532,7 +3566,7 @@ function ArtifactsPanel({
           </div>
           {/* An empty table after a chip click is not an empty library, and
               offering "Save your first artifact" there reads as data loss. */}
-          {inDomain.length > 0 ? (
+          {artifacts.length > 0 ? (
             <>
               <p className="text-slate-500 font-medium">Nothing matches that filter</p>
               <button
@@ -3592,12 +3626,40 @@ function ArtifactsPanel({
                   // grouped view survives as something you ask for rather than
                   // ten permanent headers over an average of two rows each.
                   let lastShelf: string | null = null;
-                  return sorted.map((artifact) => {
+                  let starHeaded = false;   // the "Starred" header is written once
+                  let restHeaded = false;   // and so is the one that closes it
+                  return rows.map((artifact) => {
+                    const isStarred = !!artifact.starredAt;
+                    const starHead = isStarred && !starHeaded;
+                    if (starHead) starHeaded = true;
+                    // The second header only earns its place once something is
+                    // starred. With nothing starred, the list is just the list.
+                    const restHead = !isStarred && starred.length > 0 && !restHeaded;
+                    if (restHead) { restHeaded = true; lastShelf = null; }
                     const shelf = (artifact.topic || '').trim() || UNFILED;
-                    const sep = sortKey === 'topic' && shelf !== lastShelf;
+                    // Starred rows deliberately ignore shelf order, so the shelf
+                    // separator belongs to the rest of the table only.
+                    const sep = !isStarred && sortKey === 'topic' && shelf !== lastShelf;
                     if (sep) lastShelf = shelf;
                     return (
                       <React.Fragment key={artifact.id}>
+                        {starHead && (
+                          <tr>
+                            <td colSpan={6} className="pt-1 pb-1.5 px-2.5">
+                              <span className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-widest text-amber-600">
+                                <Star size={11} className="fill-amber-400 text-amber-400" />
+                                Starred
+                              </span>
+                            </td>
+                          </tr>
+                        )}
+                        {restHead && (
+                          <tr>
+                            <td colSpan={6} className="pt-4 pb-1.5 px-2.5 text-[10px] font-bold uppercase tracking-widest text-slate-400">
+                              Everything else
+                            </td>
+                          </tr>
+                        )}
                         {sep && (
                           <tr>
                             <td colSpan={6} className="pt-4 pb-1.5 px-2.5 text-[10px] font-bold uppercase tracking-widest text-slate-400">

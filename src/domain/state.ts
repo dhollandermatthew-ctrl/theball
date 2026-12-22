@@ -202,6 +202,7 @@ export interface AppState {
     addSavedArtifact: (artifact: SavedArtifact) => void;
     updateSavedArtifact: (id: string, updates: Partial<SavedArtifact>) => void;
     touchArtifactViewed: (id: string) => void;
+    toggleArtifactStar: (id: string) => void;
     deleteSavedArtifact: (id: string) => void;
 
     // Stakeholder Profiles
@@ -288,6 +289,7 @@ function mapArtifactRow(r: any): SavedArtifact {
     lastVerified: r.lastVerified || undefined,
     version: r.version ?? 1,
     lastViewedAt: r.lastViewedAt || undefined,
+    starredAt: r.starredAt || undefined,
     createdAt: r.createdAt,
     updatedAt: r.updatedAt || undefined,
   };
@@ -1303,6 +1305,19 @@ loadGoals: (goals) =>
           enqueue({ type: "update", table: "savedArtifacts", id, data: { lastViewedAt: now } });
         }),
 
+      // Starring is not an edit. Like touchArtifactViewed above, it writes its
+      // one column and nothing else: no version bump, no updatedAt stamp, so
+      // starring an artifact never makes it look freshly reworked in the
+      // library's date column.
+      toggleArtifactStar: (id) =>
+        set((state) => {
+          const artifact = state.savedArtifacts.find((a) => a.id === id);
+          if (!artifact) return;
+          const starredAt = artifact.starredAt ? null : new Date().toISOString();
+          artifact.starredAt = starredAt;
+          enqueue({ type: "update", table: "savedArtifacts", id, data: { starredAt } });
+        }),
+
       deleteSavedArtifact: (id) =>
         set((state) => {
           state.savedArtifacts = state.savedArtifacts.filter((a) => a.id !== id);
@@ -1370,14 +1385,14 @@ loadGoals: (goals) =>
           enqueue({
             type: "insert",
             table: "talkTracks",
+            // Legacy columns (audience/goal/keyMessages/slides/
+            // linkedStakeholderIds) are deliberately omitted — they are NOT NULL
+            // with defaults, so Turso fills them. See types.ts.
             data: {
               id: track.id,
               title: track.title,
-              audience: track.audience,
-              goal: track.goal,
-              keyMessages: JSON.stringify(track.keyMessages),
-              slides: JSON.stringify(track.slides),
-              linkedStakeholderIds: JSON.stringify(track.linkedStakeholderIds),
+              beats: JSON.stringify(track.beats),
+              links: JSON.stringify(track.links),
               createdAt: track.createdAt,
               updatedAt: track.updatedAt,
             },
@@ -1396,9 +1411,8 @@ loadGoals: (goals) =>
             id,
             data: {
               ...updates,
-              keyMessages: updates.keyMessages !== undefined ? JSON.stringify(updates.keyMessages) : undefined,
-              slides: updates.slides !== undefined ? JSON.stringify(updates.slides) : undefined,
-              linkedStakeholderIds: updates.linkedStakeholderIds !== undefined ? JSON.stringify(updates.linkedStakeholderIds) : undefined,
+              beats: updates.beats !== undefined ? JSON.stringify(updates.beats) : undefined,
+              links: updates.links !== undefined ? JSON.stringify(updates.links) : undefined,
               updatedAt: track.updatedAt,
             },
           });
@@ -1895,11 +1909,8 @@ loadGoals: (goals) =>
         s.talkTracks = talkTrackRows.map((r: any) => ({
           id: r.id,
           title: r.title,
-          audience: r.audience,
-          goal: r.goal,
-          keyMessages: JSON.parse(r.keyMessages || '[]'),
-          slides: JSON.parse(r.slides || '[]'),
-          linkedStakeholderIds: JSON.parse(r.linkedStakeholderIds || '[]'),
+          beats: JSON.parse(r.beats || '[]'),
+          links: JSON.parse(r.links || '[]'),
           createdAt: r.createdAt,
           updatedAt: r.updatedAt,
         }));
@@ -2187,9 +2198,8 @@ export async function refreshFromTurso(): Promise<void> {
         createdAt: r.createdAt, updatedAt: r.updatedAt,
       }));
       s.talkTracks = talkTrackRows.map((r: any) => ({
-        id: r.id, title: r.title, audience: r.audience, goal: r.goal,
-        keyMessages: JSON.parse(r.keyMessages || '[]'), slides: JSON.parse(r.slides || '[]'),
-        linkedStakeholderIds: JSON.parse(r.linkedStakeholderIds || '[]'),
+        id: r.id, title: r.title,
+        beats: JSON.parse(r.beats || '[]'), links: JSON.parse(r.links || '[]'),
         createdAt: r.createdAt, updatedAt: r.updatedAt,
       }));
 
@@ -2199,6 +2209,9 @@ export async function refreshFromTurso(): Promise<void> {
       s.savedArtifacts = preservePending(s.savedArtifacts, localBefore.savedArtifacts, 'savedArtifacts');
       s.productKnowledge = preservePending(s.productKnowledge, localBefore.productKnowledge, 'productKnowledge');
       s.knowledgeCommands = preservePending(s.knowledgeCommands, localBefore.knowledgeCommands, 'knowledgeCommands');
+      // Talk tracks are edited by typing straight into them, so a refresh that
+      // landed mid-sentence would take the sentence back.
+      s.talkTracks = preservePending(s.talkTracks, localBefore.talkTracks, 'talkTracks');
     });
 
     backupToLocalStorage(useAppStore.getState() as any);

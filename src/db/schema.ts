@@ -236,6 +236,10 @@ export const stakeholderProfiles = sqliteTable("stakeholder_profiles", {
 export const talkTracks = sqliteTable("talk_tracks", {
   id: text("id").primaryKey(),
   title: text("title").notNull(),
+  beats: text("beats").notNull().default("[]"),
+  links: text("links").notNull().default("[]"),
+  // audience/goal/keyMessages/slides/linkedStakeholderIds below are the Nov 2026
+  // first cut, unused. See the legacy note on TalkTrack in types.ts.
   audience: text("audience").notNull().default(""),
   goal: text("goal").notNull().default(""),
   keyMessages: text("keyMessages").notNull().default("[]"),
@@ -284,6 +288,11 @@ export const savedArtifacts = sqliteTable("saved_artifacts", {
   version: integer("version").default(1),         // increments on every edit
 
   lastViewedAt: text("lastViewedAt"), // ISO date — updated each time artifact is opened
+
+  // Starred: the handful that matter, lifted above everything else in the
+  // library. A timestamp rather than a flag, so the starred shelf can order
+  // by when you starred it without a second column to keep in step.
+  starredAt: text("starredAt"), // ISO date, or null when not starred
 
   createdAt: text("createdAt").notNull(),
   updatedAt: text("updatedAt"), // Set when file is replaced

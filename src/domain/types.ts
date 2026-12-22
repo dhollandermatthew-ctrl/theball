@@ -313,6 +313,11 @@
 
     lastViewedAt?: string; // ISO date — updated each time the artifact is opened
 
+    // Starred: the few that matter, pinned above every shelf. A timestamp, not
+    // a flag, so the starred group orders by when you starred it. Nullable
+    // because unstarring has to write an explicit null, not drop the field.
+    starredAt?: string | null;
+
     createdAt: string;
     updatedAt?: string; // Set when file is replaced
   }
@@ -344,23 +349,57 @@
   // TALK TRACKS
   // --------------------------------------------------
 
-  export interface TalkTrackSlide {
+  // A line of what you actually say. level 0 is a beat's own point, level 1 is
+  // a sub-point under it — the two levels Matthew's talk tracks are written in.
+  export interface TalkTrackLine {
+    id: string;
+    text: string;
+    level: 0 | 1;
+  }
+
+  // A beat is one moment in the talk: "02 — The choice", and what you say on it.
+  export interface TalkTrackBeat {
     id: string;
     title: string;
-    bullets: string[];
-    speakerNotes?: string;
+    lines: TalkTrackLine[];
+  }
+
+  // What you're talking OVER: the artifact, the deck, a page. Either an
+  // artifact already in the Library (artifactId) or anything else (url).
+  export interface TalkTrackLink {
+    id: string;
+    label: string;
+    url?: string;
+    artifactId?: string;
   }
 
   export interface TalkTrack {
     id: string;
     title: string;
-    audience: string;               // Who this is for
-    goal: string;                   // What you want them to do/think/feel
-    keyMessages: string[];          // 3-5 must-land points
-    slides: TalkTrackSlide[];       // Stored as JSON blob
-    linkedStakeholderIds: string[]; // Links to StakeholderProfile ids
+    beats: TalkTrackBeat[];         // Stored as JSON blob — the point of the thing
+    links: TalkTrackLink[];         // Stored as JSON blob
     createdAt: string;
     updatedAt: string;
+
+    // ---- Legacy, Nov 2026 ----
+    // The first cut of talk tracks led with audience/goal/keyMessages and buried
+    // the beats underneath. It went unused — two empty rows, never filled in.
+    // The columns are still in Turso (NOT NULL with defaults, so inserts that
+    // omit them are fine) and these fields still parse, so no old row is lost.
+    // Nothing writes or shows them. Don't build on them.
+    audience?: string;
+    goal?: string;
+    keyMessages?: string[];
+    slides?: TalkTrackSlide[];
+    linkedStakeholderIds?: string[];
+  }
+
+  /** @deprecated See the legacy note on TalkTrack. */
+  export interface TalkTrackSlide {
+    id: string;
+    title: string;
+    bullets: string[];
+    speakerNotes?: string;
   }
 
   // --------------------------------------------------

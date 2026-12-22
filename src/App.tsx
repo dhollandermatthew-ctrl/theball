@@ -10,7 +10,6 @@ import { SearchModal } from "./components/SearchModal";
 import { HealthView } from "./components/HealthView";
 import { KnowledgeView } from "./components/KnowledgeView";
 import { TranscriptsView } from "./components/TranscriptsView";
-import { TalkTracksView } from "./components/TalkTracksView";
 import { SignalsView } from "./components/SignalsView";
 import { GoalView } from "./components/GoalView";
 import { StakeholdersView } from "./components/StakeholdersView";
@@ -286,13 +285,16 @@ function App() {
           <KnowledgeView domain="personal" />
         ) : currentView === "transcripts" ? (
           <TranscriptsView />
-        // SUNSET (Dec 2026): Talk Tracks and Goals are off the sidebar. The
-        // routes, components and data are all intact — Matthew wants Talk
-        // Tracks back once he has a use for it, and Goals' rows stay in Turso.
-        // Deleting either is a separate decision, not a side effect of tidying
-        // the nav.
+        // Talk Tracks lives in Library now (Dec 2026), as a tab beside
+        // Artifacts — a talk track attaches the artifact it runs over, so the
+        // two belong next to each other. This route stays so that anything
+        // still pointing at "talk-tracks" lands on the real screen.
+        //
+        // SUNSET (Dec 2026): Goals is off the sidebar. Its route, component and
+        // rows are all intact; binning them is a separate decision, not a side
+        // effect of tidying the nav.
         ) : currentView === "talk-tracks" ? (
-          <TalkTracksView />
+          <KnowledgeView />
         ) : currentView === "signals" ? (
           <SignalsView />
         ) : currentView === "goals" ? (
