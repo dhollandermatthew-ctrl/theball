@@ -300,7 +300,26 @@ activity; the Library is where finished things are kept. It was briefly filed as
 a Library tab and that was wrong — the attachment points at Library, which is
 not the same as belonging there. Because the artifact reader lives in Library,
 opening an attached artifact crosses views: `App` holds `pendingArtifactId` for
-the handoff, since neither view can reach the other.
+the handoff, since neither view can reach the other. `App` holds `openTrackId`
+too, so coming back from an attachment lands in the track he left rather than
+on the list, mid-prep.
+
+**Two modes, because the feature has two jobs.** *Write* is the editor. *Present*
+(a header button and ⇧⌘P) is delivery: one beat fills the screen, the beat
+number is the anchor at 56px, `←/→/Space` advance, `Esc` exits, `02 / 04` is
+pinned top-right, every edit and delete control is gone, and the attachment
+chips stay pinned so the deck is one click away. There is also a print sheet
+that lays the whole track out flat. For a month only Write existed and delivery
+happened on the edit form — five beats were a 1,494px scroll in a 757px window,
+sub-points at 14px, every delete button live, on a shared screen in front of
+leadership. Present is not a view of the editor; it is the other half.
+
+Keyboard: `Enter` new line, `Tab`/`⇧Tab` indent/outdent, `⌘]`/`⌘[` the same
+(so `Tab` isn't the only way), `⌘Enter` a new beat **inserted after this one**,
+`Esc` out of a line to the beat title and out again. `Esc` is not a nicety —
+`Tab` is bound to indent, so without it a textarea is a keyboard trap (WCAG
+2.1.2). Deleting a beat offers Undo for 7s rather than asking first; deleting a
+whole track still confirms.
 
 Pasting is the main way content arrives (out of a note, a doc, an artifact), so
 `handlePaste` splits on the newline, reads the indent and strips list markers

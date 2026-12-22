@@ -74,6 +74,7 @@ function App() {
   // Handoff from Talk Tracks to the artifact reader, which lives in Library.
   // Cleared by Library once it has opened the artifact.
   const [pendingArtifactId, setPendingArtifactId] = useState<string | null>(null);
+  const [openTrackId, setOpenTrackId] = useState<string | null>(null);
 
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [isAIEntryOpen, setIsAIEntryOpen] = useState(false);
@@ -298,6 +299,10 @@ function App() {
         // effect of tidying the nav.
         ) : currentView === "talk-tracks" ? (
           <TalkTracksView
+            // Which track is open lives up here too, so that round trip lands
+            // back in the track he left — not on the list, mid-prep.
+            openTrackId={openTrackId}
+            onOpenTrackChange={setOpenTrackId}
             onOpenArtifact={(id) => {
               // The artifact reader lives in Library, so opening an attached
               // artifact crosses views. App holds the handoff because neither
