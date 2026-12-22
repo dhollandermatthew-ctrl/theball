@@ -447,8 +447,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
     Library
   </button>
 
-
-
+  {/* Talk Tracks — its own thing, not a shelf in Library. Preparing a talk is
+      an activity; the Library is where finished things are kept. */}
+  <button
+    onClick={() => onNavigate("talk-tracks")}
+    className={cn(
+      "w-full flex items-center gap-2 px-3 py-2 text-sm rounded-md transition-colors",
+      currentView === "talk-tracks"
+        ? "bg-white text-slate-900 shadow-sm border border-slate-200"
+        : "text-slate-600 hover:bg-slate-200/50 hover:text-slate-900"
+    )}
+  >
+    <PresentationIcon size={18} className={cn("transition-colors", currentView === "talk-tracks" ? "text-amber-600" : "text-slate-400")} />
+    Talk Tracks
+  </button>
 
   {/* Transcripts */}
   <button

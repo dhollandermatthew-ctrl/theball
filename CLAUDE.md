@@ -295,9 +295,12 @@ three audiences. So `links[]` hangs off the track, and the artifact knows
 nothing about it. A link is either an `artifactId` (opens that artifact's reader
 in the Artifacts tab) or a `url` (opens externally).
 
-Lives in **Library**, as a tab beside Artifacts — the two sit together because a
-track attaches the artifact it runs over. The `talk-tracks` route still resolves
-to Library so old pointers land somewhere real.
+**Its own sidebar item**, not a shelf in Library. Preparing a talk is an
+activity; the Library is where finished things are kept. It was briefly filed as
+a Library tab and that was wrong — the attachment points at Library, which is
+not the same as belonging there. Because the artifact reader lives in Library,
+opening an attached artifact crosses views: `App` holds `pendingArtifactId` for
+the handoff, since neither view can reach the other.
 
 Pasting is the main way content arrives (out of a note, a doc, an artifact), so
 `handlePaste` splits on the newline, reads the indent and strips list markers

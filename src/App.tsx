@@ -9,6 +9,7 @@ import { OneOnOneTaskView } from "./components/OneOnOneTaskView";
 import { SearchModal } from "./components/SearchModal";
 import { HealthView } from "./components/HealthView";
 import { KnowledgeView } from "./components/KnowledgeView";
+import TalkTracksView from "./components/TalkTracksView";
 import { TranscriptsView } from "./components/TranscriptsView";
 import { SignalsView } from "./components/SignalsView";
 import { GoalView } from "./components/GoalView";
@@ -69,6 +70,10 @@ function App() {
   const [currentView, setCurrentView] = useState<
     "calendar" | "meetings" | "health" | "product-knowledge" | "transcripts" | string
   >("calendar");
+
+  // Handoff from Talk Tracks to the artifact reader, which lives in Library.
+  // Cleared by Library once it has opened the artifact.
+  const [pendingArtifactId, setPendingArtifactId] = useState<string | null>(null);
 
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [isAIEntryOpen, setIsAIEntryOpen] = useState(false);
@@ -277,7 +282,10 @@ function App() {
         ) : currentView === "health" ? (
           <HealthView />
         ) : currentView === "product-knowledge" ? (
-          <KnowledgeView />
+          <KnowledgeView
+            openArtifactId={pendingArtifactId}
+            onArtifactOpened={() => setPendingArtifactId(null)}
+          />
         ) : currentView === "personal" ? (
           // Personal is no longer its own place — this opens the Library with
           // the Work/Personal switch already on Personal. Kept as a route so
@@ -285,16 +293,19 @@ function App() {
           <KnowledgeView domain="personal" />
         ) : currentView === "transcripts" ? (
           <TranscriptsView />
-        // Talk Tracks lives in Library now (Dec 2026), as a tab beside
-        // Artifacts — a talk track attaches the artifact it runs over, so the
-        // two belong next to each other. This route stays so that anything
-        // still pointing at "talk-tracks" lands on the real screen.
-        //
         // SUNSET (Dec 2026): Goals is off the sidebar. Its route, component and
         // rows are all intact; binning them is a separate decision, not a side
         // effect of tidying the nav.
         ) : currentView === "talk-tracks" ? (
-          <KnowledgeView />
+          <TalkTracksView
+            onOpenArtifact={(id) => {
+              // The artifact reader lives in Library, so opening an attached
+              // artifact crosses views. App holds the handoff because neither
+              // view can reach the other.
+              setPendingArtifactId(id);
+              setCurrentView("product-knowledge");
+            }}
+          />
         ) : currentView === "signals" ? (
           <SignalsView />
         ) : currentView === "goals" ? (

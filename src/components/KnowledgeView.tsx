@@ -41,7 +41,6 @@ import { askKnowledgeBase, KnowledgeAnswer } from '@/domain/ai/knowledgeAsk';
 import { WysiwygEditor } from './WysiwygEditor';
 import MDEditor from '@uiw/react-md-editor';
 import { sharpenPlaybook } from '@/domain/ai/sharpenPlaybook';
-import TalkTracksView from './TalkTracksView';
 
 // ── helpers ──────────────────────────────────────────────────────────────────
 
@@ -789,11 +788,23 @@ function ReadingMode({ item, onClose, onEdit, onDelete }: ReadingModeProps) {
 // artifacts in a Career shelf are. `domain` is now only the STARTING position
 // of that switch. Commands and documents have no domain, so
 // that view shows artifacts alone.
-export const KnowledgeView: React.FC<{ domain?: 'work' | 'personal' }> = ({ domain = 'work' }) => (
-  <KnowledgeErrorBoundary><KnowledgeViewInner domain={domain} /></KnowledgeErrorBoundary>
+interface KnowledgeViewProps {
+  domain?: 'work' | 'personal';
+  /** Open straight into this artifact's reader — set when a talk track's
+   *  attached artifact is clicked from the Talk Tracks view. */
+  openArtifactId?: string | null;
+  onArtifactOpened?: () => void;
+}
+
+export const KnowledgeView: React.FC<KnowledgeViewProps> = ({ domain = 'work', openArtifactId, onArtifactOpened }) => (
+  <KnowledgeErrorBoundary>
+    <KnowledgeViewInner domain={domain} openArtifactId={openArtifactId} onArtifactOpened={onArtifactOpened} />
+  </KnowledgeErrorBoundary>
 );
 
-const KnowledgeViewInner: React.FC<{ domain: 'work' | 'personal' }> = ({ domain }) => {
+const KnowledgeViewInner: React.FC<KnowledgeViewProps & { domain: 'work' | 'personal' }> = ({
+  domain, openArtifactId, onArtifactOpened,
+}) => {
   const productKnowledge = useAppStore((s) => s.productKnowledge);
   const addKnowledgeItem = useAppStore((s) => s.addKnowledgeItem);
   const updateKnowledgeItem = useAppStore((s) => s.updateKnowledgeItem);
@@ -812,10 +823,13 @@ const KnowledgeViewInner: React.FC<{ domain: 'work' | 'personal' }> = ({ domain 
   const addSavedArtifact = useAppStore((s) => s.addSavedArtifact);
   const updateSavedArtifact = useAppStore((s) => s.updateSavedArtifact);
   const touchArtifactViewed = useAppStore((s) => s.touchArtifactViewed);
-  const talkTracks = useAppStore((s) => s.talkTracks);
-  // Set when a talk track's attached artifact is clicked, so the Artifacts tab
-  // opens straight into that artifact's reader instead of its list.
-  const [openArtifactId, setOpenArtifactId] = useState<string | null>(null);
+  // A talk track's attached artifact was clicked. Talk Tracks is its own view,
+  // so this arrives from App, not from inside Library.
+  useEffect(() => {
+    if (!openArtifactId) return;
+    setActiveTab('created');
+    touchArtifactViewed(openArtifactId);
+  }, [openArtifactId, touchArtifactViewed]);
   const deleteSavedArtifact = useAppStore((s) => s.deleteSavedArtifact);
 
   // There is one library. Work and personal used to be two views behind a
@@ -836,7 +850,7 @@ const KnowledgeViewInner: React.FC<{ domain: 'work' | 'personal' }> = ({ domain 
       .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
       .map(([t]) => t);
   }, [savedArtifacts]);
-  const [activeTab, setActiveTab] = useState<'documents' | 'commands' | 'created' | 'tracks'>(
+  const [activeTab, setActiveTab] = useState<'documents' | 'commands' | 'created'>(
     domain === 'personal' ? 'created' : 'commands',
   );
   const [showAddArtifactModal, setShowAddArtifactModal] = useState(false);
@@ -1236,14 +1250,6 @@ const KnowledgeViewInner: React.FC<{ domain: 'work' | 'personal' }> = ({ domain 
               >
                 Artifacts{savedArtifacts.length > 0 ? ` (${savedArtifacts.length})` : ''}
               </button>
-              <button
-                onClick={() => setActiveTab('tracks')}
-                className={`px-4 py-1.5 rounded-md text-sm font-medium transition-colors ${
-                  activeTab === 'tracks' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'
-                }`}
-              >
-                Talk Tracks{talkTracks.length > 0 ? ` (${talkTracks.length})` : ''}
-              </button>
             </div>
           </div>
 
@@ -1349,22 +1355,13 @@ const KnowledgeViewInner: React.FC<{ domain: 'work' | 'personal' }> = ({ domain 
         </div>
 
         {/* Content area */}
-        {activeTab === 'tracks' ? (
-          <TalkTracksView
-            onOpenArtifact={(id) => {
-              setActiveTab('created');
-              touchArtifactViewed(id);
-              setOpenArtifactId(id);
-            }}
-          />
-        ) : (
         <div className="flex-1 overflow-y-auto p-6">
           {activeTab === 'created' ? (
             <>
             <ArtifactsPanel
               artifacts={savedArtifacts}
               openArtifactId={openArtifactId}
-              onOpened={() => setOpenArtifactId(null)}
+              onOpened={() => onArtifactOpened?.()}
               onAdd={() => { setEditingArtifact(null); setShowAddArtifactModal(true); }}
               onEdit={(a) => { setEditingArtifact(a); setShowAddArtifactModal(true); }}
               onDelete={(id) => deleteSavedArtifact(id)}
@@ -1434,7 +1431,6 @@ const KnowledgeViewInner: React.FC<{ domain: 'work' | 'personal' }> = ({ domain 
             </div>
           )}
         </div>
-        )}
       </div>
 
       {/* Document editor (full-screen markdown) */}
