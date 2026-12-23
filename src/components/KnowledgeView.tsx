@@ -2832,11 +2832,107 @@ const ArtifactTableRow = ({
 // at the switch, not a breach, so it is reported flatly and never scolded.
 // Only "Nowhere" is amber — that one is a real fault, a row whose content is
 // in neither place.
+/**
+ * A miniature of the artifact itself, at the top of the reader.
+ *
+ * A title and one summary line only go so far when half the library is V4
+ * documents with near-identical names — "Factoid Index — How It Works" sits
+ * directly above "Hint Index — How It Works". What separates them instantly is
+ * what the page LOOKS like: these are designed pages with their own colour and
+ * shape, and you recognise one the way you recognise a book by its cover, not
+ * by re-reading the blurb.
+ *
+ * Rendered at DESKTOP width and scaled down, never at the panel's own width.
+ * A 412px-wide iframe would trip every mobile breakpoint in the document and
+ * show a narrow single column — a layout that matches nothing you remember
+ * seeing, which makes the thumbnail worse than no thumbnail.
+ *
+ * Scripts are off. A thumbnail has no business running anything, and every
+ * artifact here paints its content from static HTML and CSS; the two that do
+ * carry a script use it for tabs, so the first paint is still the right page.
+ */
+const MINI_RENDER_WIDTH = 1280;
+const MINI_HEIGHT = 190;
+
+const MiniPreview = ({
+  html, loading, onOpen, title, hasLocalCopy,
+}: {
+  html: string | null;
+  loading: boolean;
+  onOpen: () => void;
+  title: string;
+  /** Whether a copy exists at all, which decides WHICH empty state is honest:
+   *  "there is nothing here" and "there is something here I couldn't read" are
+   *  different facts, and the row's own "Lives: On disk" contradicts the first
+   *  one the moment a read fails. */
+  hasLocalCopy: boolean;
+}) => {
+  const box = useRef<HTMLDivElement | null>(null);
+  const [width, setWidth] = useState(412);
+
+  // Measured rather than assumed: the panel is a fixed 460px today, but a
+  // hardcoded scale silently mis-renders the day that changes.
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const ro = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width));
+    ro.observe(el);
+    setWidth(el.getBoundingClientRect().width);
+    return () => ro.disconnect();
+  }, []);
+
+  const scale = width / MINI_RENDER_WIDTH;
+
+  return (
+    <div ref={box} className="mb-5">
+      <button
+        onClick={onOpen}
+        aria-label={`Open ${title}`}
+        className="group/mini relative block w-full overflow-hidden rounded-xl border border-slate-200 bg-slate-50 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/60"
+        style={{ height: MINI_HEIGHT }}
+      >
+        {loading ? (
+          <div className="h-full w-full animate-pulse bg-gradient-to-b from-slate-100 to-slate-50" />
+        ) : html ? (
+          <iframe
+            srcDoc={html}
+            title={`Preview of ${title}`}
+            tabIndex={-1}
+            scrolling="no"
+            sandbox=""
+            className="pointer-events-none border-0 bg-white"
+            style={{
+              width: MINI_RENDER_WIDTH,
+              height: MINI_HEIGHT / scale,
+              transform: `scale(${scale})`,
+              transformOrigin: "top left",
+            }}
+          />
+        ) : (
+          <div className="flex h-full w-full items-center justify-center px-4 text-center text-[12px] text-slate-500">
+            {hasLocalCopy
+              ? "Couldn't read this one's file — it may have moved"
+              : 'No local copy to preview — this one opens on claude.ai'}
+          </div>
+        )}
+
+        {/* No fade-out over the bottom edge: these pages set their own
+            background through light-dark(), so a white scrim is right half the
+            time and a grey smear across a dark page the other half. The border
+            already says where the thumbnail stops. */}
+        <span className="pointer-events-none absolute inset-0 rounded-xl ring-0 ring-indigo-500/0 transition-all group-hover/mini:ring-2 group-hover/mini:ring-indigo-500/30" />
+      </button>
+    </div>
+  );
+};
+
 const ArtifactReader = ({
   artifact, onClose, onOpen, onCopyId, copied, onEdit, onDelete,
-  onSetStorage, storing, onDownload, downloading,
+  onSetStorage, storing, onDownload, downloading, previewHtml, previewLoading,
 }: {
   artifact: SavedArtifact;
+  previewHtml: string | null;
+  previewLoading: boolean;
   onClose: () => void;
   onOpen: () => void;
   onCopyId: (e: React.MouseEvent) => void;
@@ -2894,6 +2990,16 @@ const ArtifactReader = ({
         artifact.summary ? 'text-slate-600' : 'text-amber-600 italic')}>
         {artifact.summary || 'No summary yet — add one so this is findable later.'}
       </p>
+
+      {/* Sits above the facts on purpose: "is this the one?" is answered by
+          the page, and the dates are what you read once you already know. */}
+      <MiniPreview
+        html={previewHtml}
+        loading={previewLoading}
+        onOpen={onOpen}
+        title={artifact.title}
+        hasLocalCopy={hasContent}
+      />
 
       <dl className="flex gap-7 flex-wrap py-3.5 border-y border-slate-200 mb-5">
         <Fact label="Added">{formatAdded(artifact.createdAt)}</Fact>
@@ -3176,6 +3282,13 @@ function ArtifactsPanel({
   };
   const [viewingHtml, setViewingHtml] = useState<string | null>(null);
   const [viewingLoading, setViewingLoading] = useState(false);
+  // The reader's thumbnail. Kept here rather than in ArtifactReader because the
+  // read is async and the selection can change mid-flight — a sequence guard
+  // needs to outlive the panel that triggered it, or a slow read lands on top
+  // of the artifact you picked next.
+  const [readerHtml, setReaderHtml] = useState<string | null>(null);
+  const [readerLoading, setReaderLoading] = useState(false);
+  const readerSeq = useRef(0);
   // Presentation mode: the artifact alone, edge to edge. P in, Esc out.
   const [presenting, setPresenting] = useState(false);
   const viewerFrame = useRef<HTMLIFrameElement | null>(null);
@@ -3338,6 +3451,22 @@ function ArtifactsPanel({
     const html = new TextDecoder().decode(new Uint8Array(bytes));
     return html.length > 0 ? html : null;
   };
+
+  // Load the thumbnail for whichever row is selected. Every exit path clears
+  // the previous artifact's HTML first, so a slow or failed read can never
+  // leave the last artifact's page sitting under a new artifact's title.
+  useEffect(() => {
+    const seq = ++readerSeq.current;
+    const target = selectedId ? artifacts.find((a) => a.id === selectedId) : null;
+    setReaderHtml(null);
+    if (!target) { setReaderLoading(false); return; }
+    if (!target.htmlContent && !target.filePath) { setReaderLoading(false); return; }
+    setReaderLoading(true);
+    readArtifactHtml(target)
+      .then((html) => { if (seq === readerSeq.current) setReaderHtml(html); })
+      .catch(() => { /* file moved, or no Tauri bridge — the panel says so */ })
+      .finally(() => { if (seq === readerSeq.current) setReaderLoading(false); });
+  }, [selectedId, artifacts]);
 
   // Where an artifact's content lives. A download is a copy into the user's own
   // Downloads folder, which is this machine either way, so it is offered for
@@ -3695,6 +3824,8 @@ function ArtifactsPanel({
                 storing={storingId === selected.id}
                 onDownload={() => downloadArtifact(selected)}
                 downloading={downloadingId === selected.id}
+                previewHtml={readerHtml}
+                previewLoading={readerLoading}
               />
             </aside>
           )}

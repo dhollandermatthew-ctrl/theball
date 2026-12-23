@@ -340,6 +340,19 @@ standing in front of them. Don't reintroduce it.
 
 **localStorage is machine-local.** The offline cache in localStorage is tied to the specific machine/browser profile where the app runs. It is not a sync target — Turso is. Do not treat localStorage as the source of truth; it is a read-ahead cache.
 
+**The artifact reader opens with a miniature of the page itself.** Half the
+library is V4 documents with near-identical names — "Factoid Index — How It
+Works" sits directly above "Hint Index — How It Works" — and a title plus one
+summary line does not separate them. The page's own look does. `MiniPreview`
+renders it in a scriptless iframe at `MINI_RENDER_WIDTH` (1280) and scales down
+to the panel: render at the panel's own width instead and every mobile
+breakpoint in the document fires, giving a narrow column that matches nothing
+the user remembers seeing. No fade over the bottom edge either — these pages
+set their own background via `light-dark()`, so a white scrim is wrong on every
+dark one. Its two empty states are deliberately different: "no local copy" and
+"couldn't read the file" are different facts, and the panel's own "Lives: On
+disk" contradicts the first the moment a read fails.
+
 **Artifact content in the database: the line is IP, and the person draws it.**
 `domainKeepsContentInDb` in `types.ts` is the single source of truth for the
 DEFAULT applied on first save — `personal` and `practice` keep their HTML in
