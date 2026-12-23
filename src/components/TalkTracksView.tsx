@@ -9,13 +9,14 @@ import {
   DndContext, closestCenter, PointerSensor, useSensor, useSensors, DragEndEvent,
 } from "@dnd-kit/core";
 import {
-  SortableContext, useSortable, verticalListSortingStrategy, arrayMove,
+  SortableContext, useSortable, verticalListSortingStrategy,
+  horizontalListSortingStrategy, arrayMove,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import {
   Plus, Trash2, X, ChevronLeft, ChevronUp, ChevronDown, Link2, ExternalLink,
   FileText, Presentation, Search, GripVertical, Indent, Outdent, Copy,
-  AlertTriangle, HelpCircle, Play, Minus,
+  AlertTriangle, HelpCircle, Play, Minus, Rows3, Columns3,
 } from "lucide-react";
 
 // =====================================================================
@@ -517,11 +518,12 @@ const BULLET = [
 ];
 
 function BeatCard({
-  beat, index, isLast, collapsed, onToggleCollapse, onChange, onDelete, onMove, onAddBeatAfter,
+  beat, index, isLast, board, collapsed, onToggleCollapse, onChange, onDelete, onMove, onAddBeatAfter,
 }: {
   beat: TalkTrackBeat;
   index: number;
   isLast: boolean;
+  board: boolean;
   collapsed: boolean;
   onToggleCollapse: () => void;
   onChange: (updates: Partial<TalkTrackBeat>) => void;
@@ -657,12 +659,17 @@ function BeatCard({
       ref={setNodeRef}
       style={{ transform: CSS.Transform.toString(transform), transition }}
       className={cn("group/beat rounded-2xl border border-slate-200 bg-white shadow-sm",
+        // On the board a beat is a COLUMN: fixed width so the row of them
+        // reads as the shape of the talk, and its own scroll so one fifty-line
+        // beat doesn't set the height of the six short ones beside it.
+        board && "flex w-[320px] shrink-0 flex-col self-stretch overflow-hidden",
         isDragging && "opacity-60 shadow-lg")}
       aria-label={`Beat ${beatLabel(index)}: ${beat.title || "untitled"}`}
     >
       <h3 className="sr-only">{`Beat ${beatLabel(index)}: ${beat.title || "untitled"}`}</h3>
 
-      <header className="flex items-center gap-2 px-4 pb-1 pt-3">
+      <header className={cn("flex items-center gap-2 px-4 pb-1 pt-3",
+        board && "shrink-0 border-b border-slate-100 bg-white")}>
         <button {...attributes} {...listeners}
           aria-label={`Drag beat ${beatLabel(index)} to reorder`}
           className="-ml-1 cursor-grab rounded p-1 text-slate-400 opacity-0 transition-opacity hover:text-slate-700 focus-visible:opacity-100 group-hover/beat:opacity-100 active:cursor-grabbing">
@@ -682,7 +689,10 @@ function BeatCard({
           onPaste={handleTitlePaste}
           placeholder="What this beat is"
           aria-label={`Beat ${beatLabel(index)} title`}
-          className="min-w-0 flex-1 rounded bg-transparent text-[17px] font-semibold text-slate-800 placeholder:font-normal placeholder:text-slate-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-500/60"
+          className={cn(
+            "min-w-0 flex-1 rounded bg-transparent font-semibold text-slate-800 placeholder:font-normal placeholder:text-slate-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-500/60",
+            board ? "text-[14px]" : "text-[17px]"
+          )}
         />
 
         {collapsed && filled > 0 && (
@@ -702,7 +712,7 @@ function BeatCard({
       </header>
 
       {!collapsed && (
-        <div className="px-4 pb-3">
+        <div className={cn("px-4 pb-3", board && "min-h-0 flex-1 overflow-y-auto pt-2")}>
           {beat.lines.map((line, i) => (
             <div key={line.id}
               className={cn("group/line flex items-start gap-2 py-px", LEVEL_INDENT[line.level])}>
@@ -903,6 +913,18 @@ function TrackEditor({
   const [presenting, setPresenting] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  // Stack or Board. Matthew drafts talks on an infinite canvas, beats laid out
+  // LEFT TO RIGHT — because what you need while writing is the shape of the
+  // whole talk: that beat 04 is carrying three times what beat 03 is, that 05
+  // and 06 are still placeholders. A vertical stack hides that behind a
+  // scroll. Present shows one beat; Board is the missing middle.
+  const [layout, setLayout] = useState<"stack" | "board">(() => {
+    try { return localStorage.getItem("talkTrackLayout") === "board" ? "board" : "stack"; }
+    catch { return "stack"; }
+  });
+  useEffect(() => {
+    try { localStorage.setItem("talkTrackLayout", layout); } catch { /* blocked */ }
+  }, [layout]);
   const [undo, setUndo] = useState<{ label: string; restore: () => void } | null>(null);
   const undoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [sync, setSync] = useState(() => getSyncStatus());
@@ -1048,6 +1070,18 @@ function TrackEditor({
                 {allCollapsed ? "Expand all" : "Collapse all"}
               </button>
             )}
+            <div className="ml-auto flex items-center gap-0.5 rounded-lg bg-slate-100 p-0.5">
+              <button onClick={() => setLayout("stack")} aria-pressed={layout === "stack"}
+                title="Stack — one beat under the next"
+                className={cn("rounded-md px-2 py-1", layout === "stack" ? "bg-white text-slate-800 shadow-sm" : "text-slate-500 hover:text-slate-700")}>
+                <Rows3 size={13} />
+              </button>
+              <button onClick={() => setLayout("board")} aria-pressed={layout === "board"}
+                title="Board — beats side by side, the whole shape at once"
+                className={cn("rounded-md px-2 py-1", layout === "board" ? "bg-white text-slate-800 shadow-sm" : "text-slate-500 hover:text-slate-700")}>
+                <Columns3 size={13} />
+              </button>
+            </div>
           </div>
 
           <div className="mt-2.5">
@@ -1058,9 +1092,14 @@ function TrackEditor({
         </div>
       </header>
 
-      <div className="flex-1 overflow-y-auto px-6 py-4 print:hidden">
-        <div className="mx-auto flex max-w-3xl flex-col gap-2">
-          {blank && (
+      <div className={cn("flex-1 px-6 py-4 print:hidden",
+        layout === "board" ? "overflow-x-auto overflow-y-hidden" : "overflow-y-auto")}>
+        <div className={cn(
+          layout === "board"
+            ? "flex h-full items-stretch gap-3"
+            : "mx-auto flex max-w-3xl flex-col gap-2"
+        )}>
+          {blank && layout === "stack" && (
             <p className="rounded-lg bg-amber-50/70 px-4 py-2.5 text-[13px] text-amber-900">
               Paste your outline straight in — nesting becomes sub-points and bold survives.
               Tab goes in a level (three deep), ⌘B and ⌘U emphasise, ⌘Enter starts the next beat.
@@ -1079,13 +1118,15 @@ function TrackEditor({
               setBeats(arrayMove(track.beats, from, to));
             }}
           >
-            <SortableContext items={track.beats.map((b) => b.id)} strategy={verticalListSortingStrategy}>
+            <SortableContext items={track.beats.map((b) => b.id)}
+              strategy={layout === "board" ? horizontalListSortingStrategy : verticalListSortingStrategy}>
               {track.beats.map((beat, i) => (
                 <BeatCard
                   key={beat.id}
                   beat={beat}
                   index={i}
                   isLast={i === track.beats.length - 1}
+                  board={layout === "board"}
                   collapsed={collapsed.has(beat.id)}
                   onToggleCollapse={() => setCollapsed((prev) => {
                     const next = new Set(prev);
@@ -1103,7 +1144,10 @@ function TrackEditor({
           </DndContext>
 
           <button onClick={() => setBeats([...track.beats, newBeat()])}
-            className="flex items-center justify-center gap-2 rounded-2xl border border-dashed border-slate-300 py-3 text-sm text-slate-600 transition-colors hover:border-slate-400 hover:text-slate-900">
+            className={cn(
+              "flex items-center justify-center gap-2 rounded-2xl border border-dashed border-slate-300 text-sm text-slate-600 transition-colors hover:border-slate-400 hover:text-slate-900",
+              layout === "board" ? "w-[320px] shrink-0 self-stretch" : "py-3"
+            )}>
             <Plus size={15} /> Add beat
           </button>
         </div>

@@ -328,6 +328,17 @@ Tracks falls back to it only when there is no window to open. `App` holds `openT
 too, so coming back from an attachment lands in the track he left rather than
 on the list, mid-prep.
 
+**Write has two layouts, and Board is the one that matches how he works.**
+Matthew drafts talks on an infinite canvas with the beats laid out LEFT TO
+RIGHT — seven cards in a row — because what you need while writing is the shape
+of the whole talk: that beat 04 is carrying three times what 03 is, that 05 and
+06 are still placeholders. A vertical stack puts that behind a scroll. Board
+lays beats out as 320px columns, each scrolling **on its own** so one fifty-line
+beat doesn't set the height of the six short ones beside it (his cards are
+wildly uneven and that is the normal state, not a defect to normalise). Stack
+is still the default and still right for a short talk. Present shows one beat;
+Board is the middle.
+
 **Two modes, because the feature has two jobs.** *Write* is the editor. *Present*
 (a header button and ⇧⌘P) is delivery: one beat fills the screen, the beat
 number is the anchor at 56px, `←/→/Space` advance, `Esc` exits, `02 / 04` is
