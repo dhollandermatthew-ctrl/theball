@@ -350,11 +350,29 @@
   // --------------------------------------------------
 
   // A line of what you actually say. level 0 is a beat's own point, level 1 is
-  // a sub-point under it — the two levels Matthew's talk tracks are written in.
+  // a sub-point under it — up to three levels, with inline bold and underline.
   export interface TalkTrackLine {
     id: string;
+    /** PLAIN text, always kept in step with `html`. Stays authoritative for
+     *  search, the runtime estimate, and any reader that can't render markup —
+     *  and it is what every line written before Dec 2026 has. */
     text: string;
-    level: 0 | 1;
+    /** The same line WITH its inline formatting: a restricted set of
+     *  `<b>`, `<u>`, `<i>` and nothing else, so a paste out of Word or a doc
+     *  can't carry styles, scripts or fonts into the track. Optional because
+     *  every existing line predates it; render `html ?? escape(text)`, never
+     *  `text` as markup — an old line containing "a < b" is not valid HTML.
+     *
+     *  Matthew writes talks with bold and underline as he goes ("tab, bold,
+     *  underline, tab"), so losing the emphasis loses the emphasis of the talk. */
+    html?: string;
+    /** 0 = point, 1 = sub-point, 2 = sub-sub-point.
+     *
+     *  It was 0|1 until Dec 2026, on my reading that these are written in two
+     *  levels. His own notes are four deep. Three is what Tab-Tab actually
+     *  needs, and anything deeper still flattens to 2 on paste rather than
+     *  growing a level nobody can reach from the keyboard. */
+    level: 0 | 1 | 2;
   }
 
   // A beat is one moment in the talk: "02 — The choice", and what you say on it.

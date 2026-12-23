@@ -286,8 +286,28 @@ held by *completed* tasks, since demoting those would rewrite the day.
 ## Talk Tracks
 
 A talk track is a list of **beats**. A beat is one moment in the talk — "02 —
-The choice" — and its lines are what you actually say, in two levels: a point
-and its sub-points. Deeper indentation flattens to level 1 on paste.
+The choice" — and its lines are what you actually say, in **three** levels:
+a point, a sub-point, a sub-sub-point. Deeper indentation flattens to level 2
+on paste rather than growing a level the keyboard can't reach.
+
+Writing one is a **typing-speed** problem — these get written live, in a meeting
+or straight after it, and the test is whether the structure keeps up with the
+thought. Three consequences, none of them cosmetic:
+
+- It was `0 | 1` until Dec 2026, on a reading of "a point and its sub-points"
+  as the whole shape. His own notes run four deep. Tab-Tab needs three.
+- A line is a **contentEditable**, not a textarea, because `⌘B`/`⌘U` have to
+  show as bold and underline *while typing*. A textarea cannot, and markers you
+  read past (`**like this**`) are not the same thing as seeing your own stress.
+  `TalkTrackLine` therefore carries `html` (restricted to `<b>`, `<u>`, `<i>`
+  by `cleanInlineHtml`, which is also what sanitises a Word or Docs paste)
+  alongside `text`, which stays authoritative for search and the runtime
+  estimate and is all a pre-Dec-2026 line has. Render `html ?? escape(text)` —
+  never `text` as markup, since a line reading "a < b" is not valid HTML.
+  The node is uncontrolled while focused, or writing state back on each
+  keystroke throws the caret to the end of the line.
+- **Rows are tight on purpose.** Every pixel of leading is a line that didn't
+  fit on screen while writing, and this is dense material.
 
 The artifact, deck or page is an **attachment on the track**, never the owner.
 One talk runs over a deck and a doc; one artifact gets talked to three ways for
@@ -298,9 +318,13 @@ in the Artifacts tab) or a `url` (opens externally).
 **Its own sidebar item**, not a shelf in Library. Preparing a talk is an
 activity; the Library is where finished things are kept. It was briefly filed as
 a Library tab and that was wrong — the attachment points at Library, which is
-not the same as belonging there. Because the artifact reader lives in Library,
-opening an attached artifact crosses views: `App` holds `pendingArtifactId` for
-the handoff, since neither view can reach the other. `App` holds `openTrackId`
+not the same as belonging there. Clicking an attachment opens it in a **window of its
+own** (`open_html_window` writes the HTML out and hands it to the OS), because
+The Ball is one window: routing to Library to show the artifact *hides the talk
+track*, which is the one thing you need in front of you while presenting. Prep
+is a two-screen job. The in-app reader is still the right answer when you are
+reading, so `App` keeps `pendingArtifactId` for the Library handoff and Talk
+Tracks falls back to it only when there is no window to open. `App` holds `openTrackId`
 too, so coming back from an attachment lands in the track he left rather than
 on the list, mid-prep.
 
@@ -314,8 +338,10 @@ happened on the edit form — five beats were a 1,494px scroll in a 757px window
 sub-points at 14px, every delete button live, on a shared screen in front of
 leadership. Present is not a view of the editor; it is the other half.
 
-Keyboard: `Enter` new line, `Tab`/`⇧Tab` indent/outdent, `⌘]`/`⌘[` the same
-(so `Tab` isn't the only way), `⌘Enter` a new beat **inserted after this one**,
+Keyboard: `Enter` new line, `Tab`/`⇧Tab` indent/outdent across three
+levels (a line can sit at most one deeper than the line above, so Tab can't
+orphan a sub-sub-point), `⌘B`/`⌘U` bold/underline, `⌘]`/`⌘[` indent (so `Tab`
+isn't the only way), `⌘Enter` a new beat **inserted after this one**,
 `Esc` out of a line to the beat title and out again. `Esc` is not a nicety —
 `Tab` is bound to indent, so without it a textarea is a keyboard trap (WCAG
 2.1.2). Deleting a beat offers Undo for 7s rather than asking first; deleting a
