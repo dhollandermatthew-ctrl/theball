@@ -280,21 +280,34 @@ fn write_claude_command(filename: String, content: String) -> Result<String, Str
 // written out and handed to the OS, which gives a real draggable window that
 // can live on the second screen while The Ball stays put.
 // -------------------------------------------------------------
-#[tauri::command]
-fn open_html_window(filename: String, html: String) -> Result<String, String> {
+fn temp_html_path(filename: &str) -> Result<std::path::PathBuf, String> {
     let dir = std::env::temp_dir().join("theball-artifacts");
     std::fs::create_dir_all(&dir).map_err(|e| format!("Failed to create temp dir: {}", e))?;
 
-    // The name comes from an artifact title, which is free text: a "/" in it
-    // would write outside this directory.
+    // The name comes from an artifact or talk-track title, which is free text:
+    // a "/" in it would write outside this directory.
     let safe: String = filename
         .chars()
         .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' || c == ' ' { c } else { '-' })
         .collect();
     let stem = safe.trim().trim_matches('-');
     let stem = if stem.is_empty() { "artifact" } else { stem };
-    let path = dir.join(format!("{}.html", stem));
+    Ok(dir.join(format!("{}.html", stem)))
+}
 
+/// Write a page out WITHOUT opening it, so a page that links to others can be
+/// assembled first and opened once. Returns the path to link to.
+#[tauri::command]
+fn write_temp_html(filename: String, html: String) -> Result<String, String> {
+    let path = temp_html_path(&filename)?;
+    std::fs::write(&path, html.as_bytes())
+        .map_err(|e| format!("Failed to write page: {}", e))?;
+    Ok(path.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+fn open_html_window(filename: String, html: String) -> Result<String, String> {
+    let path = temp_html_path(&filename)?;
     std::fs::write(&path, html.as_bytes())
         .map_err(|e| format!("Failed to write artifact: {}", e))?;
     std::process::Command::new("open")
@@ -335,7 +348,8 @@ fn main() {
             save_attachment,
             save_artifact_file,
             write_claude_command,
-            open_html_window
+            open_html_window,
+            write_temp_html
         ])
         .run(tauri::generate_context!())
         .expect("error while running Tauri application");

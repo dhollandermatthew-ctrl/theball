@@ -2865,7 +2865,8 @@ const ArtifactTableRow = ({
  * carry a script use it for tabs, so the first paint is still the right page.
  */
 const MINI_RENDER_WIDTH = 1280;
-const MINI_HEIGHT = 190;
+const MINI_HEIGHT = 330;
+const MINI_SCROLLBAR = 10;
 
 const MiniPreview = ({
   html, loading, onOpen, title, hasLocalCopy,
@@ -2882,6 +2883,7 @@ const MiniPreview = ({
 }) => {
   const box = useRef<HTMLDivElement | null>(null);
   const [width, setWidth] = useState(412);
+  const [docHeight, setDocHeight] = useState<number | null>(null);
 
   // Measured rather than assumed: the panel is a fixed 460px today, but a
   // hardcoded scale silently mis-renders the day that changes.
@@ -2894,33 +2896,84 @@ const MiniPreview = ({
     return () => ro.disconnect();
   }, []);
 
-  const scale = width / MINI_RENDER_WIDTH;
+  // A new artifact is a new page: its old height must not survive into it,
+  // or a short page inherits a long one's scroll range.
+  useEffect(() => { setDocHeight(null); }, [html]);
+
+  const scale = (width - MINI_SCROLLBAR) / MINI_RENDER_WIDTH;
+  const probe = MINI_HEIGHT / scale;
+  const innerHeight = docHeight ?? probe;
+
+  // The preview is SCROLLED now, not just looked at — half the library is V4
+  // documents with near-identical names, and the first screenful of two of
+  // them can be identical too. So the iframe gets same-origin access purely so
+  // its height can be read; WITHOUT allow-scripts nothing in the document can
+  // execute, which is what made the opaque sandbox worth having in the first
+  // place.
+  const measure = (e: React.SyntheticEvent<HTMLIFrameElement>) => {
+    try {
+      const doc = e.currentTarget.contentDocument;
+      if (!doc) return;
+      const h = Math.max(
+        doc.documentElement?.scrollHeight ?? 0,
+        doc.body?.scrollHeight ?? 0,
+        doc.body?.offsetHeight ?? 0
+      );
+      // A page that sets html/body to height:100% reports exactly the probe
+      // height back at us. That is a non-answer, not a measurement — leave it
+      // unscrollable rather than inventing a range.
+      if (h > probe + 4) setDocHeight(Math.min(h, 40000));
+    } catch {
+      // Measurement failed; the preview still renders, it just won't scroll.
+    }
+  };
+
+  const open = (e: React.MouseEvent<HTMLDivElement>) => {
+    // Dragging the scrollbar is a click inside this box, and it must not open
+    // the artifact.
+    const rect = e.currentTarget.getBoundingClientRect();
+    if (e.clientX > rect.right - MINI_SCROLLBAR - 4) return;
+    onOpen();
+  };
 
   return (
     <div ref={box} className="mb-5">
-      <button
-        onClick={onOpen}
+      <div
+        onClick={open}
+        onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); onOpen(); } }}
+        role="button"
+        tabIndex={0}
         aria-label={`Open ${title}`}
-        className="group/mini relative block w-full overflow-hidden rounded-xl border border-slate-200 bg-slate-50 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/60"
+        className={cn(
+          "group/mini relative block w-full cursor-pointer overflow-y-auto overflow-x-hidden rounded-xl border border-slate-200 bg-slate-50 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/60",
+          // macOS hides overlay scrollbars until you scroll, which is exactly
+          // when it is too late to know the thing scrolls at all.
+          "[&::-webkit-scrollbar]:w-[10px] [&::-webkit-scrollbar-track]:bg-transparent",
+          "[&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:border-[3px] [&::-webkit-scrollbar-thumb]:border-solid [&::-webkit-scrollbar-thumb]:border-transparent",
+          "[&::-webkit-scrollbar-thumb]:bg-slate-300 [&::-webkit-scrollbar-thumb]:bg-clip-content hover:[&::-webkit-scrollbar-thumb]:bg-slate-400"
+        )}
         style={{ height: MINI_HEIGHT }}
       >
         {loading ? (
           <div className="h-full w-full animate-pulse bg-gradient-to-b from-slate-100 to-slate-50" />
         ) : html ? (
-          <iframe
-            srcDoc={html}
-            title={`Preview of ${title}`}
-            tabIndex={-1}
-            scrolling="no"
-            sandbox=""
-            className="pointer-events-none border-0 bg-white"
-            style={{
-              width: MINI_RENDER_WIDTH,
-              height: MINI_HEIGHT / scale,
-              transform: `scale(${scale})`,
-              transformOrigin: "top left",
-            }}
-          />
+          <div style={{ height: innerHeight * scale }}>
+            <iframe
+              srcDoc={html}
+              title={`Preview of ${title}`}
+              tabIndex={-1}
+              scrolling="no"
+              sandbox="allow-same-origin"
+              onLoad={measure}
+              className="pointer-events-none border-0 bg-white"
+              style={{
+                width: MINI_RENDER_WIDTH,
+                height: innerHeight,
+                transform: `scale(${scale})`,
+                transformOrigin: "top left",
+              }}
+            />
+          </div>
         ) : (
           <div className="flex h-full w-full items-center justify-center px-4 text-center text-[12px] text-slate-500">
             {hasLocalCopy
@@ -2933,8 +2986,8 @@ const MiniPreview = ({
             background through light-dark(), so a white scrim is right half the
             time and a grey smear across a dark page the other half. The border
             already says where the thumbnail stops. */}
-        <span className="pointer-events-none absolute inset-0 rounded-xl ring-0 ring-indigo-500/0 transition-all group-hover/mini:ring-2 group-hover/mini:ring-indigo-500/30" />
-      </button>
+        <span className="pointer-events-none sticky inset-x-0 bottom-0 top-0 block h-0 rounded-xl" />
+      </div>
     </div>
   );
 };

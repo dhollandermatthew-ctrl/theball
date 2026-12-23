@@ -3,7 +3,9 @@ import { useAppStore } from "@/domain/state";
 import { TalkTrack, TalkTrackBeat, TalkTrackLine, TalkTrackLink, SavedArtifact } from "@/domain/types";
 import { generateId, cn } from "@/domain/utils";
 import { getSyncStatus } from "@/db/sync";
-import { openArtifactWindow } from "@/domain/openArtifact";
+import { openArtifactWindow, readArtifactHtml } from "@/domain/openArtifact";
+import { presentHtml, PresentLink } from "@/domain/presentHtml";
+import { invoke } from "@tauri-apps/api/core";
 import { open as shellOpen } from "@tauri-apps/plugin-shell";
 import {
   DndContext, closestCenter, PointerSensor, useSensor, useSensors, DragEndEvent,
@@ -486,7 +488,7 @@ const SHORTCUTS: Array<[string, string]> = [
   ["Esc", "Leave the line, then leave the track"],
   ["Backspace", "Empty line steps out, then deletes"],
   ["Paste", "An outline pastes as an outline, bold and all"],
-  ["⇧⌘P", "Present"],
+  ["⇧⌘P", "Present — in a window of its own"],
 ];
 
 function ShortcutCard({ onClose }: { onClose: () => void }) {
@@ -1036,15 +1038,48 @@ function TrackEditor({
     setBeats(next);
   }
 
+  // Present opens a WINDOW OF ITS OWN rather than taking over The Ball's only
+  // window. Delivery wants its own screen: the projector gets the talk, the
+  // Mac keeps the app. Attached artifacts are written out first and linked
+  // from the page by path, so the deck stays one click away even though the
+  // page knows nothing about Turso.
+  const present = useCallback(async () => {
+    try {
+      const links: PresentLink[] = [];
+      for (const link of track.links ?? []) {
+        if (link.url) { links.push({ label: link.label, href: link.url }); continue; }
+        const artifact = savedArtifacts.find((a) => a.id === link.artifactId);
+        if (!artifact) { links.push({ label: link.label }); continue; }
+        try {
+          const html = await readArtifactHtml(artifact);
+          if (html) {
+            const path: string = await invoke("write_temp_html", { filename: artifact.title, html });
+            links.push({ label: link.label, href: `file://${encodeURI(path)}` });
+            continue;
+          }
+        } catch { /* fall through to the hosted copy, or a plain label */ }
+        links.push({ label: link.label, href: artifact.url || undefined });
+      }
+      await invoke("open_html_window", {
+        filename: `${track.title || "talk track"} — present`,
+        html: presentHtml(track, links),
+      });
+    } catch {
+      // No Tauri bridge (dev in a browser) — fall back to the in-app mode
+      // rather than doing nothing when he hits Present.
+      setPresenting(true);
+    }
+  }, [track, savedArtifacts]);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "p") {
-        e.preventDefault(); setPresenting(true);
+        e.preventDefault(); void present();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [present]);
 
   // An attachment opens in its OWN window, so the talk track stays on screen.
   // Routing the app to Library — which is what this used to do — replaces the
@@ -1116,9 +1151,9 @@ function TrackEditor({
               </div>
             ) : (
               <div className="flex shrink-0 items-center gap-1">
-                <button onClick={() => setPresenting(true)}
+                <button onClick={() => void present()}
                   className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-slate-700"
-                  title="Present (⇧⌘P)"><Play size={13} /> Present</button>
+                  title="Present in its own window (⇧⌘P)"><Play size={13} /> Present</button>
                 <button onClick={onDuplicate} aria-label="Duplicate talk track"
                   title="Duplicate — same beats, new audience"
                   className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 hover:text-slate-800"><Copy size={15} /></button>

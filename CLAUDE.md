@@ -405,7 +405,7 @@ typing a shelf name you could *see* in the Shelf column returned nothing, which
 is exactly what made the chips look load-bearing. `summary` is in the haystack
 for the same reason: it is the "What it says" column.
 
-**The artifact reader opens with a miniature of the page itself.** Half the
+**The artifact reader opens with a SCROLLABLE miniature of the page itself.** Half the
 library is V4 documents with near-identical names — "Factoid Index — How It
 Works" sits directly above "Hint Index — How It Works" — and a title plus one
 summary line does not separate them. The page's own look does. `MiniPreview`
@@ -417,6 +417,29 @@ set their own background via `light-dark()`, so a white scrim is wrong on every
 dark one. Its two empty states are deliberately different: "no local copy" and
 "couldn't read the file" are different facts, and the panel's own "Lives: On
 disk" contradicts the first the moment a read fails.
+
+The miniature is **scrolled**, not just glanced at (Dec 2026): the first
+screenful of two near-identical V4 documents can itself be identical, so the
+panel is 330px tall with an always-visible scrollbar — macOS hides overlay
+scrollbars until you scroll, which is exactly when it is too late to learn the
+thing scrolls. The scroll range comes from the document's own measured height,
+which is why the iframe is `sandbox="allow-same-origin"`: that is purely so the
+height can be read, and WITHOUT `allow-scripts` nothing in the document can
+execute, which is what made the opaque sandbox worth having. A page that sets
+`html/body` to `height:100%` reports the probe height straight back — that is a
+non-answer, not a measurement, so it is left unscrollable rather than given an
+invented range. Clicks within a scrollbar's width of the right edge do not open
+the artifact, or dragging the scrollbar opens it.
+
+**Present opens a window of its own** (`presentHtml` + `open_html_window`).
+Present mode used to take over The Ball's only window, which put the talk on
+the same screen as everything else and left nothing behind to work in.
+Delivery wants its own screen: the projector gets the talk, the Mac keeps the
+app. The page is deliberately self-contained — no fonts, no CDN, no network,
+since talks get given in rooms with bad wifi — and attached artifacts are
+written out with `write_temp_html` FIRST and linked by path, so the deck stays
+one click away from a page that knows nothing about Turso. The in-app
+`PresentMode` stays as the fallback for when there is no Tauri bridge.
 
 **Artifact content in the database: the line is IP, and the person draws it.**
 `domainKeepsContentInDb` in `types.ts` is the single source of truth for the
