@@ -2740,9 +2740,13 @@ const formatAdded = (iso: string): string => {
 // which is what lets you scan the whole library at a glance. The truncation
 // here is a backstop for a narrow window, not the normal case.
 const ArtifactTableRow = ({
-  artifact, selected, flashing, onSelect,
+  artifact, selected, flashing, onSelect, onFilterShelf, shelfFiltered,
 }: {
   artifact: SavedArtifact; selected: boolean; flashing: boolean; onSelect: () => void;
+  /** Filtering by shelf from the cell that shows it, which is where you are
+   *  already looking when you think "more like this one". */
+  onFilterShelf: (shelf: string) => void;
+  shelfFiltered: boolean;
 }) => {
   const toggleArtifactStar = useAppStore((s) => s.toggleArtifactStar);
   const starred = !!artifact.starredAt;
@@ -2796,9 +2800,18 @@ const ArtifactTableRow = ({
         {artifact.summary || 'No summary yet'}
       </td>
       <td className="px-2.5">
-        <span className="text-[11px] font-semibold text-slate-600 bg-slate-100 px-2 py-1 rounded-md whitespace-nowrap">
+        <button
+          onClick={(e) => { e.stopPropagation(); onFilterShelf(shelf); }}
+          title={shelfFiltered ? `Showing only ${shelf} — click to clear` : `Show only ${shelf}`}
+          className={cn(
+            'max-w-full truncate rounded-md px-2 py-1 text-[11px] font-semibold transition-colors',
+            shelfFiltered
+              ? 'bg-slate-900 text-white'
+              : 'bg-slate-100 text-slate-600 hover:bg-slate-200 hover:text-slate-900'
+          )}
+        >
           {shelf}
-        </span>
+        </button>
       </td>
       <td className="px-2.5 text-right whitespace-nowrap">
         <span className="text-[11px] text-slate-400" title={new Date(artifact.createdAt).toLocaleString()}>
@@ -3206,14 +3219,26 @@ function ArtifactsPanel({
   // localStorage rather than Turso on purpose: how wide you like a column is a
   // property of this screen, not of the data, and it should not travel to
   // another machine with a different window.
-  const COL_KEY = 'artifactColumnWidths';
+  // Versioned: a width you dragged once is remembered forever, so shipping new
+  // DEFAULT_COLS without a new key changes nothing for the one person who has
+  // actually used this table. v2 is the title-first set below.
+  const COL_KEY = 'artifactColumnWidths.v2';
   // These sum to 100 deliberately. Under table-fixed a short sum is spread back
   // over the columns proportionally, so a 92 total silently re-inflated whichever
   // column was already widest — the widths you set were never quite the widths
-  // you got. Measured against the real library: the longest KIND renders at
-  // 120px and the longest title at 356px, so Kind is sized to fit and the title
-  // is the one that truncates, which is what the drag handles are for.
-  const DEFAULT_COLS = [20, 11, 33, 12, 12, 12];
+  // you got.
+  //
+  // The TITLE gets the widest column, because the title is what you scan by.
+  // It used to be the narrowest content column at 20% — 223px against the
+  // summary's 368px — and the measured result was 24 of 33 titles clipped
+  // mid-word: "Cortex Factory — /und…", "Equity Ask — Pay vs Sc…". The one
+  // field you actually search by, hidden to protect a summary you read second.
+  // The longest title in the library is 53 characters and lands inside 390px,
+  // so 34% holds it whole at any sane window. The summary truncates instead:
+  // it is a sentence, and a clipped sentence still reads.
+  // "yesterday" and "14d ago" are the widest things the two date columns ever
+  // hold, so 8% each is plenty and the slack goes to the title.
+  const DEFAULT_COLS = [36, 10, 25, 13, 8, 8];
   const MIN_COL = 8;
   const [colWidths, setColWidths] = useState<number[]>(() => {
     try {
@@ -3573,7 +3598,15 @@ function ArtifactsPanel({
   const filtered = artifacts.filter((a) => {
     if (activeTagFilter && !a.tags.includes(activeTagFilter)) return false;
     if (!q) return true;
-    const hay = [a.title, a.description, a.tags.join(' '), a.fileName || '', a.meta?.topic || ''].join(' ').toLowerCase();
+    // `a.topic` is the shelf the table actually renders; `meta.topic` is the
+    // pre-split legacy field and is empty on most rows. Searching only the
+    // latter meant typing a shelf name you could SEE in the Shelf column
+    // returned nothing — which is also why the topic chips looked load-bearing.
+    // Summary is here for the same reason: it is the "What it says" column.
+    const hay = [
+      a.title, a.description, a.summary || '', a.tags.join(' '),
+      a.fileName || '', a.topic || '', a.meta?.topic || '',
+    ].join(' ').toLowerCase();
     return q.split(/\s+/).every((word) => hay.includes(word));
   });
 
@@ -3642,7 +3675,7 @@ function ArtifactsPanel({
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search by title, description, or tag…"
+            placeholder="Search by title, summary, shelf, or tag…"
             className="flex-1 text-sm bg-transparent outline-none text-slate-700 placeholder:text-slate-400"
           />
           {searchQuery && (
@@ -3660,10 +3693,20 @@ function ArtifactsPanel({
         </button>
       </div>
 
-      {/* Chips. The shelves survive here as a FILTER rather than as ten headers
-          over an average of two rows each — A's grouping without A's vertical
-          cost. "Needs summary" and "Never opened" are library hygiene made
-          clickable; both were invisible before. */}
+      {/* Chips, and only the ones that earn a permanent row.
+
+          There were nineteen here, sixteen of them shelves, stacked three rows
+          deep and costing 125px above a table whose first artifact already
+          started 345px down a 900px window. NINE of them matched exactly one
+          artifact — a filter that takes 31 down to 1 is a bookmark wearing a
+          filter's clothes, and it charged every other visit for the privilege.
+          Worse, the shelves had drifted into near-duplicates ("Fast Start" and
+          "Fast Start — Provisioning" are the same programme), so the chip you
+          wanted was often two chips.
+          Search does this better now that it actually reads `topic`: typing
+          "fast start" finds both shelves at once, which no single chip can.
+          Topic still filters in one click — from the Shelf cell on any row,
+          where you are already looking at the shelf you mean. */}
       {artifacts.length > 0 && (
         <div className="flex items-center gap-1.5 flex-wrap">
           <Chip label={`All ${artifacts.length}`} on={!topicFilter && !neverOnly && !noSummaryOnly}
@@ -3676,11 +3719,21 @@ function ArtifactsPanel({
             <Chip label="Needs summary" count={artifacts.filter((a) => !a.summary).length}
               on={noSummaryOnly} onClick={() => pickChip({ noSummary: !noSummaryOnly })} />
           )}
-          <span className="w-px h-4 bg-slate-200 mx-1" />
-          {topicKeys.map((t) => (
-            <Chip key={t} label={t} count={grouped[t].length} on={topicFilter === t}
-              onClick={() => pickChip({ topic: topicFilter === t ? null : t })} />
-          ))}
+          {/* The one shelf currently filtered, shown so a filtered table never
+              looks like a shrunken library, and clearable where it stands. */}
+          {topicFilter && (
+            <>
+              <span className="w-px h-4 bg-slate-200 mx-1" />
+              <button
+                onClick={() => pickChip({})}
+                className="flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[12px] font-medium bg-slate-900 text-white"
+              >
+                {topicFilter}
+                <span className="opacity-60">{grouped[topicFilter]?.length ?? 0}</span>
+                <X size={11} />
+              </button>
+            </>
+          )}
         </div>
       )}
 
@@ -3793,6 +3846,8 @@ function ArtifactsPanel({
                           </tr>
                         )}
                         <ArtifactTableRow
+                          onFilterShelf={(s) => pickChip({ topic: topicFilter === s ? null : s })}
+                          shelfFiltered={topicFilter === shelf}
                           artifact={artifact}
                           selected={artifact.id === selectedId}
                           flashing={flashId === artifact.id}

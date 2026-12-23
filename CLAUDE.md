@@ -340,6 +340,28 @@ standing in front of them. Don't reintroduce it.
 
 **localStorage is machine-local.** The offline cache in localStorage is tied to the specific machine/browser profile where the app runs. It is not a sync target — Turso is. Do not treat localStorage as the source of truth; it is a read-ahead cache.
 
+**Artifacts is a catalogue, but the job on it is retrieval.** Most of what the
+screen used to spend space on served *administering* 31 documents rather than
+finding one. Two measured consequences, both now fixed, both easy to reintroduce:
+
+1. **The title gets the widest column.** It was the narrowest content column at
+   20% (223px) against the summary's 33% (368px), and 24 of 33 titles were
+   clipped mid-word. The field you search by, hidden to protect the one you
+   read second. `DEFAULT_COLS` is title-first; `COL_KEY` is **versioned**
+   (`artifactColumnWidths.v2`) because a width dragged once is remembered
+   forever, so new defaults alone would change nothing for the only user.
+2. **Shelves are not chips.** There were 19 chips, 16 of them topics, three rows
+   deep and 125px tall, and *nine matched exactly one artifact*. Topic filtering
+   now lives on the Shelf cell in each row — where you are already looking when
+   you think "more like this one" — plus one clearable pill showing the active
+   shelf. Do not put the shelf list back above the table.
+
+This only works because **search reads `a.topic`**. It used to read only
+`a.meta?.topic`, the pre-split legacy field, which is empty on most rows — so
+typing a shelf name you could *see* in the Shelf column returned nothing, which
+is exactly what made the chips look load-bearing. `summary` is in the haystack
+for the same reason: it is the "What it says" column.
+
 **The artifact reader opens with a miniature of the page itself.** Half the
 library is V4 documents with near-identical names — "Factoid Index — How It
 Works" sits directly above "Hint Index — How It Works" — and a title plus one
