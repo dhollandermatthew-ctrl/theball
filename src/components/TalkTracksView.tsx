@@ -511,6 +511,17 @@ function ShortcutCard({ onClose }: { onClose: () => void }) {
 // ---------------------------------------------------------------------
 // One beat in the editor.
 // ---------------------------------------------------------------------
+// A beat's column on the Board. The default is a compromise; the drag is the
+// point. "Sometimes it's just really short, horizontally speaking. Sometimes
+// it's bigger" — a beat of four-word lines reads better narrow, and narrow
+// means more of the talk is on screen, which is what the Board is for. A beat
+// of full sentences needs the room or every line wraps three times.
+const BOARD_WIDTH = 320;
+const BOARD_MIN = 200;
+const BOARD_MAX = 820;
+
+const clampWidth = (n: number) => Math.round(Math.min(BOARD_MAX, Math.max(BOARD_MIN, n)));
+
 const BULLET = [
   "mt-[8px] h-1.5 w-1.5 bg-slate-500",
   "mt-[8px] h-1 w-1 bg-slate-400",
@@ -534,6 +545,41 @@ function BeatCard({
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } =
     useSortable({ id: beat.id });
   const lineRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  // Live width while dragging. The committed value only lands on pointer-up,
+  // so a resize is one store write and one sync row, not sixty.
+  const [dragWidth, setDragWidth] = useState<number | null>(null);
+  const width = dragWidth ?? beat.width ?? BOARD_WIDTH;
+
+  function startResize(e: React.PointerEvent) {
+    e.preventDefault();
+    e.stopPropagation();
+    const startX = e.clientX;
+    const startW = width;
+    const el = e.currentTarget as HTMLElement;
+    el.setPointerCapture(e.pointerId);
+    // A resize drags across the beat's own text, and without this the browser
+    // selects every line it passes over — the column resizes AND the card ends
+    // up highlighted blue.
+    const priorSelect = document.body.style.userSelect;
+    document.body.style.userSelect = "none";
+    let latest = startW;
+
+    const move = (ev: PointerEvent) => {
+      latest = clampWidth(startW + (ev.clientX - startX));
+      setDragWidth(latest);
+    };
+    const up = () => {
+      el.removeEventListener("pointermove", move);
+      el.removeEventListener("pointerup", up);
+      el.removeEventListener("pointercancel", up);
+      document.body.style.userSelect = priorSelect;
+      setDragWidth(null);
+      if (latest !== (beat.width ?? BOARD_WIDTH)) onChange({ width: latest });
+    };
+    el.addEventListener("pointermove", move);
+    el.addEventListener("pointerup", up);
+    el.addEventListener("pointercancel", up);
+  }
   const titleRef = useRef<HTMLInputElement | null>(null);
   const [focusId, setFocusId] = useState<string | null>(null);
 
@@ -657,12 +703,16 @@ function BeatCard({
   return (
     <section
       ref={setNodeRef}
-      style={{ transform: CSS.Transform.toString(transform), transition }}
+      style={{
+        transform: CSS.Transform.toString(transform),
+        transition: dragWidth === null ? transition : "none",
+        ...(board ? { width } : null),
+      }}
       className={cn("group/beat rounded-2xl border border-slate-200 bg-white shadow-sm",
         // On the board a beat is a COLUMN: fixed width so the row of them
         // reads as the shape of the talk, and its own scroll so one fifty-line
         // beat doesn't set the height of the six short ones beside it.
-        board && "flex w-[320px] shrink-0 flex-col self-stretch overflow-hidden",
+        board && "relative flex shrink-0 flex-col self-stretch overflow-hidden",
         isDragging && "opacity-60 shadow-lg")}
       aria-label={`Beat ${beatLabel(index)}: ${beat.title || "untitled"}`}
     >
@@ -745,6 +795,24 @@ function BeatCard({
             </div>
           ))}
         </div>
+      )}
+
+      {board && (
+        // Drag the edge to resize; double-click puts it back to the default.
+        // Not on the dnd-kit grip, so a resize can never start a reorder.
+        <div
+          onPointerDown={startResize}
+          onDoubleClick={() => onChange({ width: undefined })}
+          role="separator"
+          aria-orientation="vertical"
+          aria-label={`Resize beat ${beatLabel(index)} — ${Math.round(width)} pixels`}
+          title="Drag to resize · double-click to reset"
+          className={cn(
+            "absolute inset-y-0 right-0 w-2 cursor-col-resize touch-none",
+            "after:absolute after:inset-y-2 after:right-[3px] after:w-0.5 after:rounded-full after:bg-slate-300 after:opacity-0 after:transition-opacity hover:after:opacity-100",
+            dragWidth !== null && "after:bg-amber-500 after:opacity-100"
+          )}
+        />
       )}
     </section>
   );

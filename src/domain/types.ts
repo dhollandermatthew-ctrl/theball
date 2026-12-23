@@ -380,6 +380,17 @@
     id: string;
     title: string;
     lines: TalkTrackLine[];
+    /** Column width in px on the Board, when it has been dragged off the
+     *  default. Per BEAT, not per track: how wide a beat wants to be is a fact
+     *  about the beat. Some are four-word lines and read better narrow —
+     *  narrow means more of the talk's shape is on screen at once, which is
+     *  the whole point of the Board — while a beat carrying full sentences
+     *  needs the room or every line wraps three times.
+     *
+     *  Optional because every beat written before Dec 2026 has none, and
+     *  because an undragged beat should follow the default if the default ever
+     *  changes rather than being frozen at today's number. */
+    width?: number;
   }
 
   // What you're talking OVER: the artifact, the deck, a page. Either an

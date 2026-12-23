@@ -333,9 +333,15 @@ Matthew drafts talks on an infinite canvas with the beats laid out LEFT TO
 RIGHT — seven cards in a row — because what you need while writing is the shape
 of the whole talk: that beat 04 is carrying three times what 03 is, that 05 and
 06 are still placeholders. A vertical stack puts that behind a scroll. Board
-lays beats out as 320px columns, each scrolling **on its own** so one fifty-line
-beat doesn't set the height of the six short ones beside it (his cards are
-wildly uneven and that is the normal state, not a defect to normalise). Stack
+lays beats out as columns, each scrolling **on its own** so one fifty-line beat
+doesn't set the height of the six short ones beside it (his cards are wildly
+uneven and that is the normal state, not a defect to normalise). **Width is per
+beat** (`TalkTrackBeat.width`, dragged on the column's right edge, double-click
+resets, 200–820, 320 default): a beat of four-word lines reads better narrow —
+and narrow means more of the talk is on screen, which is what the Board is for
+— while a beat carrying full sentences needs the room or every line wraps three
+times. Optional on purpose, so an undragged beat follows the default if the
+default ever moves. It lives in the `beats` JSON blob, so no Turso migration. Stack
 is still the default and still right for a short talk. Present shows one beat;
 Board is the middle.
 
