@@ -341,8 +341,14 @@ resets, 200–820, 320 default): a beat of four-word lines reads better narrow �
 and narrow means more of the talk is on screen, which is what the Board is for
 — while a beat carrying full sentences needs the room or every line wraps three
 times. Optional on purpose, so an undragged beat follows the default if the
-default ever moves. It lives in the `beats` JSON blob, so no Turso migration. Stack
-is still the default and still right for a short talk. Present shows one beat;
+default ever moves. It lives in the `beats` JSON blob, so no Turso migration. **Board is the DEFAULT**, the key is
+**versioned** (`talkTrackLayout.v2`) because the previous build persisted the
+layout on mount — so merely opening a track wrote "stack", the old default
+echoed back rather than a choice anyone made, and reading that key would hand
+the new default straight back to the old one (the artifact column widths taught
+this exact lesson) — and the toggle carries words, not bare glyphs — it shipped as two unlabelled icons
+defaulting to Stack, which made the layout that matches how he works invisible
+unless you already knew to look for it. Stack is still right for a short talk. Present shows one beat;
 Board is the middle.
 
 **Two modes, because the feature has two jobs.** *Write* is the editor. *Present*

@@ -988,12 +988,22 @@ function TrackEditor({
   // whole talk: that beat 04 is carrying three times what beat 03 is, that 05
   // and 06 are still placeholders. A vertical stack hides that behind a
   // scroll. Present shows one beat; Board is the missing middle.
+  // Board is the DEFAULT, not the opt-in. It shipped behind an unlabelled
+  // icon with Stack as the default, so the layout that matches how he actually
+  // writes was invisible unless you knew to go looking for it — which is the
+  // same as not shipping it.
+  // VERSIONED, and that is the whole point. The previous build persisted the
+  // layout on mount, so merely opening a track wrote "stack" — the old default
+  // echoed back, not a choice anybody made. Reading that key would hand the
+  // new default straight back to the old one, exactly as the artifact column
+  // widths did. A new key means the new default actually reaches him, and a
+  // layout he picks from here on still sticks.
   const [layout, setLayout] = useState<"stack" | "board">(() => {
-    try { return localStorage.getItem("talkTrackLayout") === "board" ? "board" : "stack"; }
-    catch { return "stack"; }
+    try { return localStorage.getItem("talkTrackLayout.v2") === "stack" ? "stack" : "board"; }
+    catch { return "board"; }
   });
   useEffect(() => {
-    try { localStorage.setItem("talkTrackLayout", layout); } catch { /* blocked */ }
+    try { localStorage.setItem("talkTrackLayout.v2", layout); } catch { /* blocked */ }
   }, [layout]);
   const [undo, setUndo] = useState<{ label: string; restore: () => void } | null>(null);
   const undoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -1173,16 +1183,20 @@ function TrackEditor({
                 {allCollapsed ? "Expand all" : "Collapse all"}
               </button>
             )}
+            {/* Words, not bare icons: two unlabelled glyphs are a switch you
+                have to already know about to find. */}
             <div className="ml-auto flex items-center gap-0.5 rounded-lg bg-slate-100 p-0.5">
-              <button onClick={() => setLayout("stack")} aria-pressed={layout === "stack"}
-                title="Stack — one beat under the next"
-                className={cn("rounded-md px-2 py-1", layout === "stack" ? "bg-white text-slate-800 shadow-sm" : "text-slate-500 hover:text-slate-700")}>
-                <Rows3 size={13} />
-              </button>
               <button onClick={() => setLayout("board")} aria-pressed={layout === "board"}
                 title="Board — beats side by side, the whole shape at once"
-                className={cn("rounded-md px-2 py-1", layout === "board" ? "bg-white text-slate-800 shadow-sm" : "text-slate-500 hover:text-slate-700")}>
-                <Columns3 size={13} />
+                className={cn("inline-flex items-center gap-1.5 rounded-md px-2 py-1 font-medium",
+                  layout === "board" ? "bg-white text-slate-800 shadow-sm" : "text-slate-500 hover:text-slate-700")}>
+                <Columns3 size={13} /> Board
+              </button>
+              <button onClick={() => setLayout("stack")} aria-pressed={layout === "stack"}
+                title="Stack — one beat under the next"
+                className={cn("inline-flex items-center gap-1.5 rounded-md px-2 py-1 font-medium",
+                  layout === "stack" ? "bg-white text-slate-800 shadow-sm" : "text-slate-500 hover:text-slate-700")}>
+                <Rows3 size={13} /> Stack
               </button>
             </div>
           </div>
