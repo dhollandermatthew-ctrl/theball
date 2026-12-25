@@ -492,27 +492,21 @@ export const defaultState: Pick<
         console.log('[Star Debug] Total starred tasks for this date:', starredTasks.map(t => ({ id: t.id, title: t.title, status: t.status, rank: t.starredRank })));
         console.log('[Star Debug] Count:', starredTasks.length, 'Max: 3');
 
-        // The cap is the point of Focus, so it is never raised — but refusing
-        // the 4th star makes you fight the tool. Bump the lowest-ranked task
-        // down into Then instead, so promoting something visibly costs
-        // something. The tradeoff happens, rather than being declined.
-        let bumped: string | undefined;
+        // The cap REFUSES. It used to demote the lowest-ranked task into Then
+        // so the tradeoff "happened rather than being declined" — but a star
+        // that silently moves something else is a star that edits a day you
+        // already decided, and you find out afterwards. Choosing what comes
+        // OUT of Focus is the decision; the tool should not make it for you.
+        // (Matthew's call, Dec 2026, reversing the demote behaviour.)
         if (starredTasks.length >= 3) {
-          const lowest = [...starredTasks]
-            .filter((t) => t.status === 'todo')
-            .sort((a, b) => (b.starredRank || 0) - (a.starredRank || 0))[0];
-          // Every slot held by something already done: the day is spent, and
-          // demoting a completed task would rewrite history. Refuse instead.
-          if (!lowest) {
-            return { success: false, message: "All 3 focus slots are already done today" };
-          }
-          get().unstarTask(lowest.id);
-          get().updateTask(lowest.id, { band: 'then' });
-          bumped = lowest.title;
-          // unstarTask re-ranks the survivors, so re-read them.
-          const after = get().tasks.filter((t) => t.starredDate === date && t.id !== id);
-          starredTasks.length = 0;
-          starredTasks.push(...after);
+          const names = [...starredTasks]
+            .sort((a, b) => (a.starredRank || 0) - (b.starredRank || 0))
+            .map((t) => `• ${t.title || "Untitled"}`)
+            .join("\n");
+          return {
+            success: false,
+            message: `3 tasks are already starred for this day:\n\n${names}\n\nUnstar one to make room.`,
+          };
         }
 
         // Assign next available rank (among ALL starred tasks)
@@ -543,9 +537,7 @@ export const defaultState: Pick<
           });
         });
 
-        return bumped
-          ? { success: true, message: `Focus is full — "${bumped}" moved down to Then` }
-          : { success: true };
+        return { success: true };
       },
 
       unstarTask: (id) =>

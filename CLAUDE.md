@@ -277,9 +277,19 @@ Two rules that are easy to break:
    is collapsed by default, so a card created straight into it is invisible —
    and an invisible new card is indistinguishable from the refresh bug above.
 
-Starring a 4th task does not fail. It demotes the lowest-ranked open focus task
-to Then and reports which one moved. It only refuses when all three slots are
-held by *completed* tasks, since demoting those would rewrite the day.
+**Starring a 4th task REFUSES**, naming the three that already hold the day so
+you can see what you'd be giving up. It does not demote anything.
+
+It used to demote the lowest-ranked open focus task into Then, on the reasoning
+that refusing makes you fight the tool and the tradeoff should *happen* rather
+than be declined. That was wrong in practice: a star that silently moves
+something else edits a day you already decided, and you learn about it
+afterwards from a message. Choosing what comes **out** of Focus is the decision
+the cap exists to force — the tool must not make it for you. (Matthew's call,
+Dec 2026, reversing the demote.)
+
+Do not reintroduce the demote. The cap holds either way; what changed is who
+decides which task loses its slot.
 
 ---
 
