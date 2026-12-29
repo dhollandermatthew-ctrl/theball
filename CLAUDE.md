@@ -390,6 +390,19 @@ present page all test `text || rule`. Arrow keys step over it (no caret to land
 in) and Backspace on the empty line below removes it, which is the only way to
 delete one from the keyboard.
 
+**Tab works on a selection, not just the caret.** Drag across three lines and
+Tab indents all three. This needs reading `window.getSelection()` directly
+(`selectedLineIds`): every line is its own contentEditable, so a drag across
+them gives one Selection whose anchor and focus sit in DIFFERENT elements and
+the keydown fires only on the focused one — without that, Tab can only ever
+move the line the caret happens to be in. Every selected line shifts by the
+SAME delta, so the shape inside the block survives (0/1/1 becomes 1/2/2, not
+three lines flattened to one level), and the delta is capped by the block's
+edges: the first line can't go deeper than one below the line above the block,
+and the shallowest can't go past 0. The keystroke is consumed even when it
+can't move, or Tab inserts a tab character and focus escapes the editor. Each
+line carries `data-line-id` purely so the selection can be mapped back.
+
 **A beat copies out whole** (the Copy button on its header), and the serialiser
 is the exact inverse of the paste code — keep it that way. It writes BOTH
 clipboard flavours: `text/plain` indented four spaces per level, which is what

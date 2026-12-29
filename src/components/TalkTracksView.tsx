@@ -309,6 +309,24 @@ const LEVEL_TEXT = [
   "text-[13px] text-slate-500",
 ];
 
+/** Which lines the browser selection touches.
+ *
+ *  Every line is its own contentEditable, so a drag across three of them gives
+ *  one Selection whose anchor and focus sit in DIFFERENT elements — and the
+ *  keydown only fires on the focused one. Without reading the selection, Tab
+ *  can only ever indent the single line the caret happens to be in. */
+function selectedLineIds(): { from: string; to: string } | null {
+  const sel = window.getSelection();
+  if (!sel || sel.rangeCount === 0) return null;
+  const lineOf = (n: Node | null): string | null => {
+    const el = n instanceof Element ? n : n?.parentElement ?? null;
+    return el?.closest("[data-line-id]")?.getAttribute("data-line-id") ?? null;
+  };
+  const from = lineOf(sel.anchorNode);
+  const to = lineOf(sel.focusNode);
+  return from && to ? { from, to } : null;
+}
+
 function focusEnd(el: HTMLElement | null) {
   if (!el) return;
   el.focus();
@@ -355,6 +373,7 @@ const LineEditor = ({
     <div className="relative min-w-0 flex-1">
       <div
         ref={(node) => { el.current = node; assignRef(node); }}
+        data-line-id={line.id}
         contentEditable
         suppressContentEditableWarning
         role="textbox"
@@ -557,6 +576,7 @@ function PrintSheet({ track }: { track: TalkTrack }) {
 const SHORTCUTS: Array<[string, string]> = [
   ["Enter", "New line, same level"],
   ["Tab / ⇧Tab", "In one level / out one — three deep"],
+  ["Drag + Tab", "Indent every line you've dragged over"],
   ["⌘B / ⌘U", "Bold / underline"],
   ["⌘] / ⌘[", "In / out, leaving Tab free"],
   ["⌘Enter", "New beat, right after this one"],
@@ -677,6 +697,37 @@ function BeatCard({
   const maxLevelAt = (i: number): 0 | 1 | 2 =>
     i === 0 ? 0 : (Math.min(MAX_LEVEL, beat.lines[i - 1].level + 1) as 0 | 1 | 2);
 
+  /** Shift a whole run of lines by one level, keeping their shape.
+   *
+   *  Every line moves by the SAME delta, so the structure inside the block
+   *  survives — three lines at 0/1/1 become 1/2/2, not all flattened to one
+   *  level. The delta is capped by the block's own edges: it can't push the
+   *  first line deeper than one below the line above the block, and it can't
+   *  pull the shallowest line past 0. Returns false when the keystroke wasn't
+   *  a multi-line one, so the caller falls through to the single-line path. */
+  function blockIndent(dir: 1 | -1): boolean {
+    const sel = selectedLineIds();
+    if (!sel || sel.from === sel.to) return false;
+    const a0 = beat.lines.findIndex((l) => l.id === sel.from);
+    const b0 = beat.lines.findIndex((l) => l.id === sel.to);
+    if (a0 === -1 || b0 === -1) return false;
+    const a = Math.min(a0, b0), b = Math.max(a0, b0);
+
+    const delta = dir === 1
+      ? Math.min(1, Math.max(0, maxLevelAt(a) - beat.lines[a].level))
+      : -Math.min(1, Math.min(...beat.lines.slice(a, b + 1).map((l) => l.level)));
+
+    // Still consumed even when it can't move — Tab must never insert a tab
+    // character or jump focus out of the editor.
+    if (delta !== 0) {
+      setLines(beat.lines.map((l, k) =>
+        k >= a && k <= b
+          ? { ...l, level: Math.max(0, Math.min(MAX_LEVEL, l.level + delta)) as 0 | 1 | 2 }
+          : l));
+    }
+    return true;
+  }
+
   const indent = (i: number, dir: 1 | -1) => {
     const line = beat.lines[i];
     const next = dir === 1
@@ -760,11 +811,17 @@ function BeatCard({
     if (e.key === "Escape") { e.preventDefault(); titleRef.current?.focus(); return; }
 
     if (mod && (e.key === "]" || e.key === "[")) {
-      e.preventDefault(); indent(i, e.key === "]" ? 1 : -1); return;
+      const dir = e.key === "]" ? 1 : -1;
+      e.preventDefault();
+      if (!blockIndent(dir)) indent(i, dir);
+      return;
     }
 
     if (e.key === "Tab") {
-      e.preventDefault(); indent(i, e.shiftKey ? -1 : 1); return;
+      const dir = e.shiftKey ? -1 : 1;
+      e.preventDefault();
+      if (!blockIndent(dir)) indent(i, dir);
+      return;
     }
 
     if (e.key === "Backspace" && !line.text) {
