@@ -366,6 +366,13 @@
      *  Matthew writes talks with bold and underline as he goes ("tab, bold,
      *  underline, tab"), so losing the emphasis loses the emphasis of the talk. */
     html?: string;
+    /** A divider rather than a line of speech — the `-----` Matthew already
+     *  draws by hand in his notes to split a beat into turns ("Turn 1",
+     *  "Turn 2") without spending a bullet on saying so. It carries no text:
+     *  `text` and `html` stay empty, and every reader must therefore keep a
+     *  rule line that filters on `text` (Present and the print sheet both do).
+     *  `level` still applies, so a divider sits with the section it splits. */
+    rule?: boolean;
     /** 0 = point, 1 = sub-point, 2 = sub-sub-point.
      *
      *  It was 0|1 until Dec 2026, on my reading that these are written in two

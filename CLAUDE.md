@@ -380,6 +380,26 @@ isn't the only way), `⌘Enter` a new beat **inserted after this one**,
 2.1.2). Deleting a beat offers Undo for 7s rather than asking first; deleting a
 whole track still confirms.
 
+**A divider is a line type** (`TalkTrackLine.rule`), not a bullet that says
+"-----" out loud. He already draws one by hand to split a beat into turns, so
+typing `---` and pressing Enter makes one — and the matcher accepts en- and
+em-dashes too, because macOS turns "--" into "—" as you type and what lands on
+screen is "—--". A rule carries NO text, so every reader that filters lines on
+`l.text.trim()` silently drops it: Present, the print sheet and the standalone
+present page all test `text || rule`. Arrow keys step over it (no caret to land
+in) and Backspace on the empty line below removes it, which is the only way to
+delete one from the keyboard.
+
+**A beat copies out whole** (the Copy button on its header), and the serialiser
+is the exact inverse of the paste code — keep it that way. It writes BOTH
+clipboard flavours: `text/plain` indented four spaces per level, which is what
+`levelFromIndent` reads back; and `text/html` as a nested `<ul>`, which
+`parsePastedHtml` reads for depth and which carries bold and underline into
+Docs, Word or an email. Plain text alone would silently drop every bit of
+emphasis on the way out, which is the thing he spent the effort putting in.
+Verified by round trip: copy a beat, paste it back, and the levels and the
+`<b>` both survive.
+
 Pasting is the main way content arrives (out of a note, a doc, an artifact), so
 `handlePaste` splits on the newline, reads the indent and strips list markers
 and outline numbering. Without it a pasted outline lands as one line with

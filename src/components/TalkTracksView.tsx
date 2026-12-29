@@ -18,7 +18,7 @@ import { CSS } from "@dnd-kit/utilities";
 import {
   Plus, Trash2, X, ChevronLeft, ChevronUp, ChevronDown, Link2, ExternalLink,
   FileText, Presentation, Search, GripVertical, Indent, Outdent, Copy,
-  AlertTriangle, HelpCircle, Play, Minus, Rows3, Columns3,
+  AlertTriangle, HelpCircle, Play, Minus, Rows3, Columns3, Check,
 } from "lucide-react";
 
 // =====================================================================
@@ -126,6 +126,12 @@ function htmlToText(html: string): string {
 const lineHtml = (line: TalkTrackLine): string =>
   line.html && line.html.trim() ? line.html : escapeHtml(line.text);
 
+/** What counts as "draw a line here". Em- and en-dashes are in the set because
+ *  macOS turns "--" into "—" as you type, so the thing he actually ends up
+ *  with on screen is "—--", not "---". */
+const RULE_RE = /^[-\u2013\u2014_*]{3,}$/;
+const isRuleText = (t: string) => RULE_RE.test(t.trim());
+
 const EMPTY_LINE = (): TalkTrackLine => ({ id: generateId(), text: "", html: "", level: 0 });
 
 function newBeat(): TalkTrackBeat {
@@ -180,10 +186,13 @@ function parsePastedPlain(raw: string): TalkTrackLine[] {
     .split(/\r?\n/)
     .filter((l) => l.trim())
     .map((l) => {
+      const raw = l.trim();
+      const level = levelFromIndent(l);
+      if (isRuleText(raw)) return { id: generateId(), text: "", html: "", level, rule: true };
       const text = stripMarker(l);
-      return { id: generateId(), text, html: escapeHtml(text), level: levelFromIndent(l) };
+      return { id: generateId(), text, html: escapeHtml(text), level };
     })
-    .filter((l) => l.text);
+    .filter((l) => l.text || l.rule);
 }
 
 function parsePastedHtml(html: string): TalkTrackLine[] | null {
@@ -205,15 +214,12 @@ function parsePastedHtml(html: string): TalkTrackLine[] | null {
       const clone = li.cloneNode(true) as HTMLElement;
       clone.querySelectorAll("ul,ol").forEach((n) => n.remove());
       const cleaned = cleanInlineHtml(clone.innerHTML);
-      const text = stripMarker(htmlToText(cleaned));
-      return {
-        id: generateId(),
-        html: cleaned,
-        text,
-        level: Math.min(MAX_LEVEL, Math.max(0, depth)) as 0 | 1 | 2,
-      };
+      const raw = htmlToText(cleaned);
+      const level = Math.min(MAX_LEVEL, Math.max(0, depth)) as 0 | 1 | 2;
+      if (isRuleText(raw)) return { id: generateId(), html: "", text: "", level, rule: true };
+      return { id: generateId(), html: cleaned, text: stripMarker(raw), level };
     })
-    .filter((l) => l.text);
+    .filter((l) => l.text || l.rule);
 }
 
 function readPaste(e: React.ClipboardEvent): TalkTrackLine[] | null {
@@ -228,6 +234,64 @@ function readPaste(e: React.ClipboardEvent): TalkTrackLine[] | null {
     if (fromPlain.length) return fromPlain;
   }
   return null;
+}
+
+// ---------------------------------------------------------------------
+// Copying a beat out.
+//
+// The inverse of the paste code above, and it has to stay that way: a beat
+// copied out of one track must paste back into another as the same beat, not
+// as one flat run of text. So it writes BOTH clipboard flavours —
+//
+//   text/plain  indented four spaces per level, which is what levelFromIndent
+//               reads back, and what Slack or a plain note wants anyway.
+//   text/html   a nested <ul>, which parsePastedHtml reads for depth and which
+//               carries the bold and underline into Docs, Word or an email.
+//
+// Writing only text/plain would silently drop every bit of emphasis on the way
+// out, which is the thing he spent the effort putting in.
+// ---------------------------------------------------------------------
+const INDENT = "    ";
+
+function beatToPlain(beat: TalkTrackBeat, index: number): string {
+  const head = `${beatLabel(index)} — ${beat.title}`.trim().replace(/—\s*$/, "").trim();
+  const body = beat.lines
+    .filter((l) => l.text.trim() || l.rule)
+    .map((l) => (l.rule ? "---" : INDENT.repeat(l.level) + l.text))
+    .join("\n");
+  return body ? `${head}\n${body}` : head;
+}
+
+function beatToHtml(beat: TalkTrackBeat, index: number): string {
+  const head = `${beatLabel(index)} — ${beat.title}`.trim().replace(/—\s*$/, "").trim();
+  const out: string[] = [`<p><strong>${escapeHtml(head)}</strong></p>`, "<ul>"];
+  let depth = 0;
+  for (const line of beat.lines) {
+    if (!line.text.trim() && !line.rule) continue;
+    while (depth < line.level) { out.push("<ul>"); depth++; }
+    while (depth > line.level) { out.push("</ul>"); depth--; }
+    out.push(line.rule ? "<li><hr></li>" : `<li>${lineHtml(line)}</li>`);
+  }
+  while (depth > 0) { out.push("</ul>"); depth--; }
+  out.push("</ul>");
+  return out.join("");
+}
+
+async function copyBeat(beat: TalkTrackBeat, index: number): Promise<boolean> {
+  const plain = beatToPlain(beat, index);
+  try {
+    await navigator.clipboard.write([
+      new ClipboardItem({
+        "text/plain": new Blob([plain], { type: "text/plain" }),
+        "text/html": new Blob([beatToHtml(beat, index)], { type: "text/html" }),
+      }),
+    ]);
+    return true;
+  } catch {
+    // Older webviews have no ClipboardItem. Plain text is worth more than
+    // nothing, so fall back rather than failing the copy.
+    try { await navigator.clipboard.writeText(plain); return true; } catch { return false; }
+  }
 }
 
 // ---------------------------------------------------------------------
@@ -408,7 +472,14 @@ function PresentMode({
           </div>
 
           <ul className="mt-8 space-y-2.5">
-            {beat.lines.filter((l) => l.text.trim()).map((line) => {
+            {beat.lines.filter((l) => l.text.trim() || l.rule).map((line) => {
+              if (line.rule) {
+                return (
+                  <li key={line.id} className={cn("py-2", PRESENT_LEVEL[line.level].pad)}>
+                    <span className="block h-px bg-slate-200" role="separator" />
+                  </li>
+                );
+              }
               const L = PRESENT_LEVEL[line.level];
               return (
                 <li key={line.id} className={cn("flex items-start gap-3", L.pad)}>
@@ -464,7 +535,11 @@ function PrintSheet({ track }: { track: TalkTrack }) {
             {beat.title}
           </h2>
           <ul>
-            {beat.lines.filter((l) => l.text.trim()).map((line) => (
+            {beat.lines.filter((l) => l.text.trim() || l.rule).map((line) => line.rule ? (
+              <li key={line.id} className={cn("my-1.5", PRINT_LEVEL[line.level])}>
+                <span className="block h-px bg-slate-300" />
+              </li>
+            ) : (
               <li key={line.id}
                 className={cn("mb-0.5 [&_b]:font-bold [&_u]:underline [&_i]:italic", PRINT_LEVEL[line.level])}
                 dangerouslySetInnerHTML={{ __html: lineHtml(line) }} />
@@ -487,6 +562,7 @@ const SHORTCUTS: Array<[string, string]> = [
   ["⌘Enter", "New beat, right after this one"],
   ["Esc", "Leave the line, then leave the track"],
   ["Backspace", "Empty line steps out, then deletes"],
+  ["--- ⏎", "A divider across the beat"],
   ["Paste", "An outline pastes as an outline, bold and all"],
   ["⇧⌘P", "Present — in a window of its own"],
 ];
@@ -550,6 +626,7 @@ function BeatCard({
   // Live width while dragging. The committed value only lands on pointer-up,
   // so a resize is one store write and one sync row, not sixty.
   const [dragWidth, setDragWidth] = useState<number | null>(null);
+  const [copied, setCopied] = useState(false);
   const width = dragWidth ?? beat.width ?? BOARD_WIDTH;
 
   function startResize(e: React.PointerEvent) {
@@ -665,6 +742,12 @@ function BeatCard({
       e.preventDefault();
       const fresh: TalkTrackLine = { id: generateId(), text: "", html: "", level: line.level };
       const next = [...beat.lines];
+      // "---" then Enter becomes a divider, the way it does everywhere else.
+      // He already types it by hand; this just stops it being a bullet that
+      // says "-----" out loud.
+      if (isRuleText(line.text)) {
+        next[i] = { ...line, text: "", html: "", rule: true };
+      }
       next.splice(i + 1, 0, fresh);
       setLines(next);
       setFocusId(fresh.id);
@@ -689,15 +772,25 @@ function BeatCard({
       // Step out before deleting: on a nested empty line Backspace is far more
       // often "wrong level" than "wrong line".
       if (line.level > 0) { indent(i, -1); return; }
+      // A divider has no text to backspace through, so the empty line under it
+      // is the only place it can be deleted from the keyboard.
+      const above = beat.lines[i - 1];
+      if (above?.rule) { setLines(beat.lines.filter((l) => l.id !== above.id)); return; }
       if (beat.lines.length === 1) return;
-      const prev = beat.lines[i - 1];
       setLines(beat.lines.filter((l) => l.id !== line.id));
-      if (prev) setFocusId(prev.id);
+      if (above) setFocusId(above.id);
       return;
     }
 
-    if (e.key === "ArrowUp" && i > 0) { e.preventDefault(); setFocusId(beat.lines[i - 1].id); }
-    if (e.key === "ArrowDown" && i < beat.lines.length - 1) { e.preventDefault(); setFocusId(beat.lines[i + 1].id); }
+    // Step over dividers: they have no caret to land in.
+    const nextEditable = (from: number, step: 1 | -1) => {
+      for (let k = from + step; k >= 0 && k < beat.lines.length; k += step) {
+        if (!beat.lines[k].rule) return beat.lines[k].id;
+      }
+      return null;
+    };
+    if (e.key === "ArrowUp") { const t = nextEditable(i, -1); if (t) { e.preventDefault(); setFocusId(t); } }
+    if (e.key === "ArrowDown") { const t = nextEditable(i, 1); if (t) { e.preventDefault(); setFocusId(t); } }
   }
 
   const filled = beat.lines.filter((l) => l.text.trim()).length;
@@ -758,6 +851,13 @@ function BeatCard({
           <button onClick={() => onMove(1)} disabled={isLast}
             aria-label={`Move beat ${beatLabel(index)} down`} title="Move down"
             className="rounded p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800 disabled:opacity-30 disabled:hover:bg-transparent"><ChevronDown size={14} /></button>
+          <button
+            onClick={async () => { if (await copyBeat(beat, index)) { setCopied(true); setTimeout(() => setCopied(false), 1600); } }}
+            aria-label={`Copy beat ${beatLabel(index)}`}
+            title="Copy the whole beat — pastes back as beats, keeps the bold"
+            className={cn("rounded p-1.5", copied ? "text-emerald-600" : "text-slate-500 hover:bg-slate-100 hover:text-slate-800")}>
+            {copied ? <Check size={14} /> : <Copy size={14} />}
+          </button>
           <button onClick={onDelete} aria-label={`Delete beat ${beatLabel(index)}`} title="Delete beat"
             className="rounded p-1.5 text-slate-500 hover:bg-red-50 hover:text-red-600"><Trash2 size={14} /></button>
         </div>
@@ -765,7 +865,18 @@ function BeatCard({
 
       {!collapsed && (
         <div className={cn("px-4 pb-3", board && "min-h-0 flex-1 overflow-y-auto pt-2")}>
-          {beat.lines.map((line, i) => (
+          {beat.lines.map((line, i) => line.rule ? (
+            <div key={line.id}
+              className={cn("group/line flex items-center gap-2 py-1.5", LEVEL_INDENT[line.level])}>
+              <span className="h-px flex-1 bg-slate-300" role="separator" aria-label="Divider" />
+              <button
+                onClick={() => setLines(beat.lines.filter((l) => l.id !== line.id))}
+                aria-label="Delete divider" title="Delete divider"
+                className="shrink-0 rounded p-1 text-slate-500 opacity-0 transition-opacity hover:bg-red-50 hover:text-red-600 focus-visible:opacity-100 group-hover/line:opacity-100">
+                <X size={12} />
+              </button>
+            </div>
+          ) : (
             <div key={line.id}
               className={cn("group/line flex items-start gap-2 py-px", LEVEL_INDENT[line.level])}>
               <span className={cn("shrink-0 rounded-full", BULLET[line.level])} />

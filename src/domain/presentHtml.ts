@@ -39,8 +39,11 @@ export interface PresentLink {
 export function presentHtml(track: TalkTrack, links: PresentLink[]): string {
   const beats = (track.beats ?? []).map((beat, i) => {
     const lines = beat.lines
-      .filter((l) => l.text.trim())
-      .map((l) => `<li class="l${l.level}">${lineHtml(l)}</li>`)
+      // A divider carries no text, so a filter on text alone silently drops it.
+      .filter((l) => l.text.trim() || l.rule)
+      .map((l) => l.rule
+        ? `<li class="rule r${l.level}"></li>`
+        : `<li class="l${l.level}">${lineHtml(l)}</li>`)
       .join("");
     return `<section class="beat" data-i="${i}">
       <div class="head"><span class="num">${beatLabel(i)}</span><h2>${
@@ -96,6 +99,10 @@ export function presentHtml(track: TalkTrack, links: PresentLink[]): string {
   .l1::before { width:.34rem; height:.34rem; left:2.1rem; top:.62em; }
   .l2 { font-size:1.06em; color:var(--dim); padding-left:5rem; }
   .l2::before { width:.3rem; height:.3rem; left:3.9rem; top:.62em; background:transparent; border:1px solid var(--dim); }
+  .rule { height:1px; background:var(--line); margin:1.1rem 0; padding:0; }
+  .rule::before { display:none; }
+  .r1 { margin-left:3.2rem; }
+  .r2 { margin-left:5rem; }
   b, strong { font-weight:800; color:var(--fg); }
   u { text-underline-offset:.22em; }
   .chip { display:inline-block; border:1px solid var(--line); border-radius:999px; padding:.3rem .8rem; margin:.15rem .3rem .15rem 0;
