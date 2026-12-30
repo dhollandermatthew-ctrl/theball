@@ -253,28 +253,48 @@ function readPaste(e: React.ClipboardEvent): TalkTrackLine[] | null {
 // ---------------------------------------------------------------------
 const INDENT = "    ";
 
-function beatToPlain(beat: TalkTrackBeat, index: number): string {
-  const head = `${beatLabel(index)} — ${beat.title}`.trim().replace(/—\s*$/, "").trim();
-  const body = beat.lines
-    .filter((l) => l.text.trim() || l.rule)
-    .map((l) => (l.rule ? "---" : INDENT.repeat(l.level) + l.text))
+const speaks = (l: TalkTrackLine) => Boolean(l.text.trim() || l.rule);
+
+/** The shallowest level in a run — what a copied selection is rebased onto.
+ *  A run grabbed from inside a beat usually starts at level 1, and pasting it
+ *  somewhere else should keep its SHAPE, not its absolute depth. */
+const baseLevel = (lines: TalkTrackLine[]): number => {
+  const live = lines.filter(speaks);
+  return live.length ? Math.min(...live.map((l) => l.level)) : 0;
+};
+
+function linesToPlain(lines: TalkTrackLine[], base = 0): string {
+  return lines
+    .filter(speaks)
+    .map((l) => (l.rule ? "---" : INDENT.repeat(Math.max(0, l.level - base)) + l.text))
     .join("\n");
-  return body ? `${head}\n${body}` : head;
 }
 
-function beatToHtml(beat: TalkTrackBeat, index: number): string {
-  const head = `${beatLabel(index)} — ${beat.title}`.trim().replace(/—\s*$/, "").trim();
-  const out: string[] = [`<p><strong>${escapeHtml(head)}</strong></p>`, "<ul>"];
+function linesToHtml(lines: TalkTrackLine[], base = 0): string {
+  const out: string[] = ["<ul>"];
   let depth = 0;
-  for (const line of beat.lines) {
-    if (!line.text.trim() && !line.rule) continue;
-    while (depth < line.level) { out.push("<ul>"); depth++; }
-    while (depth > line.level) { out.push("</ul>"); depth--; }
+  for (const line of lines) {
+    if (!speaks(line)) continue;
+    const level = Math.max(0, line.level - base);
+    while (depth < level) { out.push("<ul>"); depth++; }
+    while (depth > level) { out.push("</ul>"); depth--; }
     out.push(line.rule ? "<li><hr></li>" : `<li>${lineHtml(line)}</li>`);
   }
   while (depth > 0) { out.push("</ul>"); depth--; }
   out.push("</ul>");
   return out.join("");
+}
+
+const beatHead = (beat: TalkTrackBeat, index: number) =>
+  `${beatLabel(index)} — ${beat.title}`.trim().replace(/—\s*$/, "").trim();
+
+function beatToPlain(beat: TalkTrackBeat, index: number): string {
+  const body = linesToPlain(beat.lines);
+  return body ? `${beatHead(beat, index)}\n${body}` : beatHead(beat, index);
+}
+
+function beatToHtml(beat: TalkTrackBeat, index: number): string {
+  return `<p><strong>${escapeHtml(beatHead(beat, index))}</strong></p>${linesToHtml(beat.lines)}`;
 }
 
 async function copyBeat(beat: TalkTrackBeat, index: number): Promise<boolean> {
@@ -317,7 +337,7 @@ const LEVEL_TEXT = [
  *  can only ever indent the single line the caret happens to be in. */
 function selectedLineIds(): { from: string; to: string } | null {
   const sel = window.getSelection();
-  if (!sel || sel.rangeCount === 0) return null;
+  if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return null;
   const lineOf = (n: Node | null): string | null => {
     const el = n instanceof Element ? n : n?.parentElement ?? null;
     return el?.closest("[data-line-id]")?.getAttribute("data-line-id") ?? null;
@@ -325,6 +345,152 @@ function selectedLineIds(): { from: string; to: string } | null {
   const from = lineOf(sel.anchorNode);
   const to = lineOf(sel.focusNode);
   return from && to ? { from, to } : null;
+}
+
+// ---------------------------------------------------------------------
+// A SELECTION IS A RANGE OF LINES, across beats if it reaches that far.
+//
+// Each line is its own editing host, so the browser will happily highlight a
+// run of them but can copy, cut or delete almost none of it: ⌘C returns the
+// bare text with every level flattened, and Backspace reaches only the one
+// line the caret sits in. That is the "too rigid" complaint — he could grab a
+// whole beat or nothing, and then hand-delete the lines he didn't want.
+//
+// So the editor reads the selection itself and works in WHOLE LINES. A run
+// that starts mid-line still takes that line entire: the thing being moved is
+// an outline, and half a bullet with its indentation gone is not one. ⌘Z makes
+// that safe to be wrong about.
+// ---------------------------------------------------------------------
+type LinePos = { b: number; l: number };
+
+function locateLine(beats: TalkTrackBeat[], id: string): LinePos | null {
+  for (let b = 0; b < beats.length; b++) {
+    const l = beats[b].lines.findIndex((line) => line.id === id);
+    if (l !== -1) return { b, l };
+  }
+  return null;
+}
+
+/** The selected run in document order, or null when the selection is a caret,
+ *  sits in one line only, or isn't in the lines at all. */
+function selectedRange(beats: TalkTrackBeat[]): { from: LinePos; to: LinePos } | null {
+  const ids = selectedLineIds();
+  if (!ids || ids.from === ids.to) return null;
+  const a = locateLine(beats, ids.from);
+  const z = locateLine(beats, ids.to);
+  if (!a || !z) return null;
+  const forward = a.b < z.b || (a.b === z.b && a.l <= z.l);
+  return forward ? { from: a, to: z } : { from: z, to: a };
+}
+
+/** The range split per beat, so a copy can label each beat it crossed. */
+function rangeSegments(
+  beats: TalkTrackBeat[], from: LinePos, to: LinePos,
+): { index: number; beat: TalkTrackBeat; start: number; end: number }[] {
+  const out = [];
+  for (let b = from.b; b <= to.b && b < beats.length; b++) {
+    const start = b === from.b ? from.l : 0;
+    const end = b === to.b ? to.l : beats[b].lines.length - 1;
+    if (end >= start) out.push({ index: b, beat: beats[b], start, end });
+  }
+  return out;
+}
+
+const rangeLines = (beats: TalkTrackBeat[], from: LinePos, to: LinePos): TalkTrackLine[] =>
+  rangeSegments(beats, from, to).flatMap((s) => s.beat.lines.slice(s.start, s.end + 1));
+
+/** What the clipboard gets. Within one beat it is just the lines, rebased so
+ *  the shape survives; across beats each beat's header comes with it, which is
+ *  the same text `parsePastedPlain` reads back. */
+function rangeToClipboard(beats: TalkTrackBeat[], from: LinePos, to: LinePos) {
+  const segments = rangeSegments(beats, from, to);
+  const multi = segments.length > 1;
+  const base = baseLevel(rangeLines(beats, from, to));
+  const plain: string[] = [];
+  const html: string[] = [];
+  for (const s of segments) {
+    const lines = s.beat.lines.slice(s.start, s.end + 1);
+    if (!multi && !lines.some(speaks)) continue;
+    if (multi) {
+      plain.push(beatHead(s.beat, s.index));
+      html.push(`<p><strong>${escapeHtml(beatHead(s.beat, s.index))}</strong></p>`);
+    }
+    const body = linesToPlain(lines, base);
+    if (body) plain.push(body);
+    if (lines.some(speaks)) html.push(linesToHtml(lines, base));
+  }
+  return { plain: plain.join(multi ? "\n\n" : "\n"), html: html.join("") };
+}
+
+/** Remove the run. A beat that loses every line keeps one empty one, because a
+ *  beat with no lines has nowhere to put the caret back. */
+function removeRange(beats: TalkTrackBeat[], from: LinePos, to: LinePos): TalkTrackBeat[] {
+  const next = [...beats];
+  for (const s of rangeSegments(beats, from, to)) {
+    const kept = [...s.beat.lines.slice(0, s.start), ...s.beat.lines.slice(s.end + 1)];
+    next[s.index] = { ...s.beat, lines: kept.length ? kept : [EMPTY_LINE()] };
+  }
+  return next;
+}
+
+/** Shift every selected line by one level, keeping the shape of the block.
+ *
+ *  One delta for the whole run, capped by each beat's own first selected line:
+ *  a run can never end up deeper than one below the line above it, and never
+ *  past 0 on the way out. */
+function shiftRange(
+  beats: TalkTrackBeat[], from: LinePos, to: LinePos, dir: 1 | -1,
+): TalkTrackBeat[] {
+  const segments = rangeSegments(beats, from, to);
+  if (!segments.length) return beats;
+
+  let delta: number;
+  if (dir === 1) {
+    delta = 1;
+    for (const s of segments) {
+      const above = s.start === 0 ? null : s.beat.lines[s.start - 1];
+      const ceiling = above ? Math.min(MAX_LEVEL, above.level + 1) : 0;
+      delta = Math.min(delta, Math.max(0, ceiling - s.beat.lines[s.start].level));
+    }
+  } else {
+    const shallowest = Math.min(...rangeLines(beats, from, to).map((l) => l.level));
+    delta = -Math.min(1, shallowest);
+  }
+  if (delta === 0) return beats;
+
+  const next = [...beats];
+  for (const s of segments) {
+    next[s.index] = {
+      ...s.beat,
+      lines: s.beat.lines.map((l, k) =>
+        k >= s.start && k <= s.end
+          ? { ...l, level: Math.max(0, Math.min(MAX_LEVEL, l.level + delta)) as 0 | 1 | 2 }
+          : l),
+    };
+  }
+  return next;
+}
+
+/** Drop lines into a beat at `at`, re-levelled so the first one can't land
+ *  deeper than that position allows and the rest keep their shape. */
+function insertLines(
+  beats: TalkTrackBeat[], at: LinePos, incoming: TalkTrackLine[], replaceAt = false,
+): TalkTrackBeat[] {
+  if (!incoming.length) return beats;
+  const beat = beats[at.b];
+  if (!beat) return beats;
+  const above = beat.lines[at.l - 1];
+  const ceiling = at.l === 0 ? 0 : Math.min(MAX_LEVEL, above.level + 1);
+  const shift = Math.max(0, incoming[0].level - ceiling);
+  const levelled = incoming.map((l) => ({
+    ...l,
+    level: Math.max(0, Math.min(MAX_LEVEL, l.level - shift)) as 0 | 1 | 2,
+  }));
+  const lines = [...beat.lines];
+  lines.splice(at.l, replaceAt ? 1 : 0, ...levelled);
+  const next = [...beats];
+  next[at.b] = { ...beat, lines };
+  return next;
 }
 
 function focusEnd(el: HTMLElement | null) {
@@ -577,6 +743,9 @@ const SHORTCUTS: Array<[string, string]> = [
   ["Enter", "New line, same level"],
   ["Tab / ⇧Tab", "In one level / out one — three deep"],
   ["Drag + Tab", "Indent every line you've dragged over"],
+  ["Drag + ⌘C", "Copy the run, indentation and bold intact"],
+  ["Drag + ⌫", "Delete the run — ⌘X cuts it, paste replaces it"],
+  ["⌘Z / ⇧⌘Z", "Undo / redo"],
   ["⌘B / ⌘U", "Bold / underline"],
   ["⌘] / ⌘[", "In / out, leaving Tab free"],
   ["⌘Enter", "New beat, right after this one"],
@@ -705,6 +874,22 @@ function BeatCard({
    *  first line deeper than one below the line above the block, and it can't
    *  pull the shallowest line past 0. Returns false when the keystroke wasn't
    *  a multi-line one, so the caller falls through to the single-line path. */
+  /** True when the selection runs past this beat's own lines. The track-level
+   *  handler owns a range like that, so every key that acts on a selection
+   *  must fall through to it rather than acting on the caret's line alone. */
+  function selectionLeftBeat(): boolean {
+    const sel = selectedLineIds();
+    if (!sel || sel.from === sel.to) return false;
+    const mine = (id: string) => beat.lines.some((l) => l.id === id);
+    return !mine(sel.from) || !mine(sel.to);
+  }
+
+  /** True while more than one line is highlighted, here or across beats. */
+  function multiLineSelection(): boolean {
+    const sel = selectedLineIds();
+    return Boolean(sel && sel.from !== sel.to);
+  }
+
   function blockIndent(dir: 1 | -1): boolean {
     const sel = selectedLineIds();
     if (!sel || sel.from === sel.to) return false;
@@ -737,6 +922,7 @@ function BeatCard({
   };
 
   function handlePaste(e: React.ClipboardEvent<HTMLDivElement>, i: number) {
+    if (multiLineSelection()) return;   // handled on the way down by the track
     const parsed = readPaste(e);
     if (!parsed) return;           // single plain line — let the browser insert it
     e.preventDefault();
@@ -811,6 +997,7 @@ function BeatCard({
     if (e.key === "Escape") { e.preventDefault(); titleRef.current?.focus(); return; }
 
     if (mod && (e.key === "]" || e.key === "[")) {
+      if (selectionLeftBeat()) return;
       const dir = e.key === "]" ? 1 : -1;
       e.preventDefault();
       if (!blockIndent(dir)) indent(i, dir);
@@ -818,11 +1005,17 @@ function BeatCard({
     }
 
     if (e.key === "Tab") {
+      if (selectionLeftBeat()) return;
       const dir = e.shiftKey ? -1 : 1;
       e.preventDefault();
       if (!blockIndent(dir)) indent(i, dir);
       return;
     }
+
+    // A highlighted run is a range, not a caret: deleting it is the track's
+    // job. Without this, Backspace on a three-line selection would quietly
+    // remove only the empty line the caret happened to be in.
+    if ((e.key === "Backspace" || e.key === "Delete") && multiLineSelection()) return;
 
     if (e.key === "Backspace" && !line.text) {
       e.preventDefault();
@@ -1192,7 +1385,149 @@ function TrackEditor({
     undoTimer.current = setTimeout(() => setUndo(null), 7000);
   };
 
-  const setBeats = (beats: TalkTrackBeat[]) => updateTalkTrack(track.id, { beats });
+  // ---------------------------------------------------------------------
+  // UNDO — ⌘Z, and ⇧⌘Z to come back.
+  //
+  // Every beat mutation funnels through setBeats, so this is the one place
+  // that can remember what the track looked like a moment ago. It has to
+  // exist for the same reason the selection work above does: now that one
+  // keystroke can take out twelve lines, there has to be a way back.
+  //
+  // Typing is COALESCED. A snapshot is only pushed when the shape changes
+  // (lines added, removed, re-levelled, re-ordered) or when more than a
+  // second has passed, so ⌘Z steps back over a sentence rather than handing
+  // back one character at a time. Nothing in a contentEditable's own undo
+  // stack survives a React re-render anyway.
+  // ---------------------------------------------------------------------
+  const past = useRef<TalkTrackBeat[][]>([]);
+  const future = useRef<TalkTrackBeat[][]>([]);
+  const lastPush = useRef(0);
+  const lastShape = useRef<string | null>(null);
+  const suspendHistory = useRef(false);
+
+  useEffect(() => {
+    past.current = []; future.current = [];
+    lastShape.current = null; lastPush.current = 0;
+  }, [track.id]);
+
+  const shapeOf = (beats: TalkTrackBeat[]) =>
+    beats.map((b) => `${b.id}#${b.lines.map((l) => `${l.id}${l.level}${l.rule ? "r" : ""}`).join(",")}`)
+      .join("|");
+
+  const record = (before: TalkTrackBeat[]) => {
+    if (suspendHistory.current) return;
+    future.current = [];
+    const shape = shapeOf(before);
+    const now = Date.now();
+    if (shape === lastShape.current && now - lastPush.current < 1200) return;
+    past.current.push(before);
+    if (past.current.length > 120) past.current.shift();
+    lastPush.current = now;
+    lastShape.current = shape;
+  };
+
+  const setBeats = (beats: TalkTrackBeat[]) => {
+    record(track.beats);
+    updateTalkTrack(track.id, { beats });
+  };
+
+  /** Put a remembered version back.
+   *
+   *  The focused line is blurred first: a line is uncontrolled while it has
+   *  focus — it has to be, or the caret jumps to the end on every keystroke —
+   *  so it would ignore the restored text and sit there showing what was
+   *  already undone. Blurring fires its commit, hence the suspend flag. */
+  const applySnapshot = (beats: TalkTrackBeat[]) => {
+    const el = document.activeElement as HTMLElement | null;
+    suspendHistory.current = true;
+    if (el?.isContentEditable) el.blur();
+    try {
+      updateTalkTrack(track.id, { beats });
+    } finally {
+      suspendHistory.current = false;
+    }
+    window.getSelection()?.removeAllRanges();
+    lastShape.current = shapeOf(beats);
+    lastPush.current = 0;
+  };
+
+  const undoEdit = () => {
+    const prev = past.current.pop();
+    if (!prev) return;
+    future.current.push(track.beats);
+    applySnapshot(prev);
+  };
+
+  const redoEdit = () => {
+    const next = future.current.pop();
+    if (!next) return;
+    past.current.push(track.beats);
+    applySnapshot(next);
+  };
+
+  // ---------------------------------------------------------------------
+  // The selection, at track level: copy, cut, delete, paste-over, outdent.
+  // ---------------------------------------------------------------------
+  const rangeNow = () => selectedRange(track.beats);
+
+  function handleCopy(e: React.ClipboardEvent) {
+    const r = rangeNow();
+    if (!r) return;                       // caret, or one line — the browser's job
+    const { plain, html } = rangeToClipboard(track.beats, r.from, r.to);
+    if (!plain) return;
+    e.preventDefault();
+    e.clipboardData.setData("text/plain", plain);
+    e.clipboardData.setData("text/html", html);
+  }
+
+  function handleCut(e: React.ClipboardEvent) {
+    const r = rangeNow();
+    if (!r) return;
+    const { plain, html } = rangeToClipboard(track.beats, r.from, r.to);
+    e.preventDefault();
+    e.clipboardData.setData("text/plain", plain);
+    e.clipboardData.setData("text/html", html);
+    setBeats(removeRange(track.beats, r.from, r.to));
+  }
+
+  // Capture, not bubble: the focused line has its own paste handler, and a
+  // paste over a highlighted run is a replacement, not an insertion beside it.
+  function handlePasteOverRange(e: React.ClipboardEvent) {
+    const r = rangeNow();
+    if (!r) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const text = e.clipboardData.getData("text/plain");
+    const parsed = readPaste(e)
+      ?? (text ? [{ id: generateId(), text, html: "", level: 0 as 0 | 1 | 2 }] : []);
+    const trimmed = removeRange(track.beats, r.from, r.to);
+    if (!parsed.length) { setBeats(trimmed); return; }
+    const lines = trimmed[r.from.b].lines;
+    const at = { b: r.from.b, l: Math.min(r.from.l, lines.length) };
+    const target = lines[at.l];
+    // The run left an empty placeholder behind if it took the whole beat —
+    // paste into it rather than above it.
+    const replace = Boolean(target && !target.text.trim() && !target.rule);
+    setBeats(insertLines(trimmed, at, parsed, replace));
+  }
+
+  function handleRangeKeys(e: React.KeyboardEvent) {
+    if (e.defaultPrevented) return;
+    const r = rangeNow();
+    if (!r) return;
+    if (e.key === "Backspace" || e.key === "Delete") {
+      e.preventDefault();
+      setBeats(removeRange(track.beats, r.from, r.to));
+      window.getSelection()?.removeAllRanges();
+      return;
+    }
+    // Within one beat the beat handles Tab itself; this is the run that got
+    // away from it. Consumed either way, or Tab walks focus out of the editor.
+    if (e.key === "Tab" && r.from.b !== r.to.b) {
+      e.preventDefault();
+      setBeats(shiftRange(track.beats, r.from, r.to, e.shiftKey ? -1 : 1));
+    }
+  }
 
   function moveBeat(index: number, dir: -1 | 1) {
     const target = index + dir;
@@ -1251,13 +1586,22 @@ function TrackEditor({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "p") {
-        e.preventDefault(); void present();
+      const mod = e.metaKey || e.ctrlKey;
+      if (mod && e.shiftKey && e.key.toLowerCase() === "p") {
+        e.preventDefault(); void present(); return;
       }
+      // Every text field in here is a controlled React node, so the browser's
+      // own undo has nothing to give back — this is the only ⌘Z that works.
+      if (mod && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        if (e.shiftKey) redoEdit(); else undoEdit();
+        return;
+      }
+      if (mod && e.key.toLowerCase() === "y") { e.preventDefault(); redoEdit(); }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [present]);
+  });
 
   // An attachment opens in its OWN window, so the talk track stays on screen.
   // Routing the app to Library — which is what this used to do — replaces the
@@ -1377,8 +1721,15 @@ function TrackEditor({
         </div>
       </header>
 
-      <div className={cn("flex-1 px-6 py-4 print:hidden",
-        layout === "board" ? "overflow-x-auto overflow-y-hidden" : "overflow-y-auto")}>
+      {/* The selection handlers live on the whole writing surface, not on a
+          beat, because a highlighted run is allowed to cross beats. */}
+      <div
+        onCopy={handleCopy}
+        onCut={handleCut}
+        onPasteCapture={handlePasteOverRange}
+        onKeyDown={handleRangeKeys}
+        className={cn("flex-1 px-6 py-4 print:hidden",
+          layout === "board" ? "overflow-x-auto overflow-y-hidden" : "overflow-y-auto")}>
         <div className={cn(
           layout === "board"
             ? "flex h-full items-stretch gap-3"

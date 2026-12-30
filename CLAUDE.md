@@ -403,6 +403,43 @@ and the shallowest can't go past 0. The keystroke is consumed even when it
 can't move, or Tab inserts a tab character and focus escapes the editor. Each
 line carries `data-line-id` purely so the selection can be mapped back.
 
+**A SELECTION IS A RANGE OF LINES, and every key that acts on one is handled
+at TRACK level, not beat level.** `⌘C`, `⌘X`, `Backspace`/`Delete` and paste
+all read `selectedRange(beats)` on the writing surface, because a highlighted
+run is allowed to cross beats and a `BeatCard` can only see its own lines.
+Each line is its own editing host, so the browser can do almost none of this
+itself: its `⌘C` returns the bare text with every level flattened, and
+Backspace reaches only the line the caret is in. That was the "you made it too
+rigid" complaint — he could grab a whole beat or nothing, then hand-delete the
+lines he didn't want, line by line.
+
+Three rules hold it together:
+
+1. **Whole lines, always.** A run that starts mid-line takes that line entire.
+   What is being moved is an outline; half a bullet with its indentation gone
+   is not one. A selection inside ONE line is left alone — that is the
+   browser's job and it does it correctly.
+2. **Copied runs rebase to their shallowest line** (`baseLevel`), so a block of
+   sub-points pastes back as a block, not jammed against the left margin.
+   Across beats, each beat's header comes with it. The beat Copy button does
+   NOT rebase — it is the verified inverse of the paste code and stays that way.
+3. **Paste over a run replaces it** — `onPasteCapture`, so the focused line's
+   own paste handler never sees it, and the beat handler bails on
+   `multiLineSelection()` as a second line of defence.
+
+**⌘Z / ⇧⌘Z undo the track**, and the two features are one: now that a
+keystroke can take out twelve lines there has to be a way back. History sits
+in `TrackEditor` because every beat mutation funnels through `setBeats`.
+Typing is **coalesced** — a snapshot is pushed only when the SHAPE changes
+(`shapeOf`: ids, levels, rules, order) or a second has passed, so ⌘Z steps
+back over a sentence rather than handing back one character at a time.
+`applySnapshot` **blurs the focused line first**: a line is uncontrolled while
+focused — it has to be, or the caret jumps to the end on every keystroke — so
+without the blur it ignores the restored text and sits there showing what was
+already undone. That blur fires the line's commit, hence `suspendHistory`.
+Don't reach for the browser's own undo instead: every field here is a
+controlled React node, so native undo has nothing to give back.
+
 **A beat copies out whole** (the Copy button on its header), and the serialiser
 is the exact inverse of the paste code — keep it that way. It writes BOTH
 clipboard flavours: `text/plain` indented four spaces per level, which is what
